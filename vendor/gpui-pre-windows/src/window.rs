@@ -1215,7 +1215,9 @@ impl PlatformWindow for WindowsWindow {
         if self.state.chart_display_dirty.replace(false) {
             renderer.chart_display_changed();
         }
-        match renderer.draw(scene, self.state.background_appearance.get()) {
+        let outcome = renderer.draw(scene, self.state.background_appearance.get());
+        renderer.record_page_paint(scene, &outcome);
+        match outcome {
             Ok(PresentOutcome::Presented) => {}
             Ok(PresentOutcome::Busy) => {
                 self.state.present_retry_pending.set(true);
@@ -1232,6 +1234,14 @@ impl PlatformWindow for WindowsWindow {
                 }
             }
         }
+    }
+
+    fn capture_page_paint(&self, scene: &Scene) -> Option<PlatformPagePaint> {
+        self.state
+            .renderer
+            .try_borrow_mut()
+            .ok()?
+            .capture_page_paint(scene)
     }
 
     #[cfg(feature = "test-support")]
