@@ -347,7 +347,7 @@ impl DirectXRenderer {
         if chart_composition::diagnostics() {
             println!("{{\"event\":\"gpu-composition-overlay\",\"active\":false}}");
         }
-        Ok(PresentOutcome::Presented)
+        Ok(PresentOutcome::Committed)
     }
 }
 
