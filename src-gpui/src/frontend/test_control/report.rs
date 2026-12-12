@@ -241,6 +241,15 @@ impl Desktop {
                 "mode": self.process.details_mode.key(),
                 "shown": self.details_shown(),
             });
+            layout["settingsSearchSelection"] = self
+                .overlay
+                .inputs
+                .get("settingsSearch")
+                .map(|input| {
+                    let selection = input.read(cx).selected_range();
+                    json!([selection.start, selection.end])
+                })
+                .unwrap_or(Value::Null);
             // The rows picked together with the selected one (`picks`).
             layout["pickedRows"] = json!(
                 self.picked_rows()

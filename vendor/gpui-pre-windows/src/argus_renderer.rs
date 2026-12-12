@@ -33,21 +33,27 @@ pub(super) fn use_full_depth(scene: &Scene, width: u32, height: u32) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PresentOutcome {
-    Presented,
+    /// The compositor accepted the exact scene, by a flip or a committed visual.
+    Committed,
+    /// Presentation succeeded but the swap chain did not flip, so the scene may
+    /// not have reached the screen.
+    Unflipped,
     Busy,
 }
 
 pub(crate) fn is_device_lost_error(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        cause.downcast_ref::<windows::core::Error>().is_some_and(|err| {
-            matches!(
-                err.code(),
-                DXGI_ERROR_DEVICE_REMOVED
-                    | DXGI_ERROR_DEVICE_RESET
-                    | DXGI_ERROR_DEVICE_HUNG
-                    | DXGI_ERROR_DRIVER_INTERNAL_ERROR
-            )
-        })
+        cause
+            .downcast_ref::<windows::core::Error>()
+            .is_some_and(|err| {
+                matches!(
+                    err.code(),
+                    DXGI_ERROR_DEVICE_REMOVED
+                        | DXGI_ERROR_DEVICE_RESET
+                        | DXGI_ERROR_DEVICE_HUNG
+                        | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+                )
+            })
     })
 }
 
@@ -188,7 +194,7 @@ impl DirectXRenderer {
             crate::frame_trace::record(4, u64::from(result.is_ok()));
             return result
                 .context("Presenting through the compositor failed")
-                .map(|()| PresentOutcome::Presented);
+                .map(|()| PresentOutcome::Committed);
         }
         let present_parameters = |r: &DirectXResources| {
             r.present_dirty
@@ -233,10 +239,11 @@ impl DirectXRenderer {
             return Ok(PresentOutcome::Busy);
         }
         crate::frame_trace::record(4, u64::from(result.is_ok()));
+        let flipped = result == S_OK;
         if let Some(r) = self.resources.as_mut() {
             // Any other status (an occluded window, say) leaves it open
             // whether the buffers turned.
-            if result == S_OK {
+            if flipped {
                 r.frames.flipped();
                 r.frames.presented();
             } else {
@@ -246,7 +253,13 @@ impl DirectXRenderer {
         result
             .ok()
             .context("Presenting swap chain failed")
-            .map(|()| PresentOutcome::Presented)
+            .map(|()| {
+                if flipped {
+                    PresentOutcome::Committed
+                } else {
+                    PresentOutcome::Unflipped
+                }
+            })
     }
 
     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
@@ -420,14 +433,9 @@ impl DirectXRenderer {
                     self.swapchain_bind_pending = false;
                     devices = DirectXRendererDevices::new(directx_devices, true)
                         .context("Recreating DirectX devices")?;
-                    resources = DirectXResources::new(
-                        &devices,
-                        self.width,
-                        self.height,
-                        self.hwnd,
-                        true,
-                    )
-                    .context("Creating DirectX resources")?;
+                    resources =
+                        DirectXResources::new(&devices, self.width, self.height, self.hwnd, true)
+                            .context("Creating DirectX resources")?;
                     None
                 }
                 Err(error) => return Err(error),
@@ -510,9 +518,10 @@ impl DirectXRenderer {
             }
             Err(error) => {
                 if !is_device_lost_error(&error)
-                    && self.devices.as_ref().is_some_and(|d| {
-                        unsafe { d.device.GetDeviceRemovedReason() }.is_ok()
-                    })
+                    && self
+                        .devices
+                        .as_ref()
+                        .is_some_and(|d| unsafe { d.device.GetDeviceRemovedReason() }.is_ok())
                 {
                     log::warn!(
                         target: "argus::graphics",
@@ -545,7 +554,7 @@ impl DirectXRenderer {
         if self.skip_draws {
             // skip drawing this frame, we just recovered from a device lost event
             // and so likely do not have the textures anymore that are required for drawing
-            return Ok(PresentOutcome::Presented);
+            return Ok(PresentOutcome::Committed);
         }
         // Kept until a frame is rendered: chart frames that only move
         // compositor visuals compare with the last rendered frame as well.
@@ -558,7 +567,7 @@ impl DirectXRenderer {
             && self.supports_composition_overlay()
         {
             match self.present_composition_overlay(scene, order) {
-                Ok(()) => return Ok(PresentOutcome::Presented),
+                Ok(()) => return Ok(PresentOutcome::Committed),
                 Err(error) => {
                     log::warn!("Presenting composition overlay: {error:#}");
                     self.direct_composition
@@ -608,7 +617,7 @@ impl DirectXRenderer {
             self.update_chart_tree_cached(scene, background_appearance, &mut frame_stationary)
         };
         match updated {
-            Ok(true) => return Ok(PresentOutcome::Presented),
+            Ok(true) => return Ok(PresentOutcome::Committed),
             Err(error) => {
                 log::warn!("Updating chart visuals: {error:#}");
                 self.direct_composition.as_mut().unwrap().charts.disable();
@@ -646,7 +655,7 @@ impl DirectXRenderer {
                 Ok(true) => {
                     self.restore_root_pending = false;
                     self.note_presented();
-                    return Ok(PresentOutcome::Presented);
+                    return Ok(PresentOutcome::Committed);
                 }
                 Ok(false) => {}
                 Err(error) => {
@@ -684,7 +693,7 @@ impl DirectXRenderer {
             Ok(true) => {
                 self.restore_root_pending = false;
                 self.note_presented();
-                return Ok(PresentOutcome::Presented);
+                return Ok(PresentOutcome::Committed);
             }
             Err(error) => {
                 log::warn!("Creating chart visuals: {error:#}");
@@ -697,7 +706,7 @@ impl DirectXRenderer {
             Ok(true) => {
                 self.restore_root_pending = false;
                 self.note_presented();
-                return Ok(PresentOutcome::Presented);
+                return Ok(PresentOutcome::Committed);
             }
             Err(error) => {
                 log::warn!("Presenting completed chart frame: {error:#}");
@@ -756,7 +765,7 @@ impl DirectXRenderer {
             comp.charts
                 .commit_surface_releases(&comp.comp_device, restore_root)?;
         }
-        Ok(PresentOutcome::Presented)
+        Ok(outcome)
     }
 
     /// Encode `scene` into the render target for `background_appearance`,
