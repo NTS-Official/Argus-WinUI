@@ -1585,6 +1585,7 @@ impl Desktop {
         if self.nav.page == Page::History
             && self.overlay.modal.is_none()
             && self.overlay.popup.is_none()
+            && !self.page_leaving()
             && self.history_key(key, m.shift, window, cx)
         {
             cx.stop_propagation();
@@ -1681,6 +1682,10 @@ impl Desktop {
                 cx.stop_propagation();
                 return;
             }
+        }
+        if self.page_leaving() {
+            cx.stop_propagation();
+            return;
         }
         if section_searching {
             return;
