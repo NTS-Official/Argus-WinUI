@@ -1302,6 +1302,7 @@ pub struct Window {
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
+    redraw_after_page_present: Option<(u64, EntityId)>,
     next_hitbox_id: HitboxId,
     native_views: Vec<std::rc::Weak<NativeViewState>>,
     next_native_view_id: u64,
@@ -2644,6 +2645,7 @@ impl Window {
             focused_text_input: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            redraw_after_page_present: None,
             next_frame_callbacks,
             next_frame_vblanks,
             next_hitbox_id: HitboxId(0),
@@ -4261,6 +4263,7 @@ impl Window {
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        self.redraw_presented_page_view();
         #[cfg(feature = "profiler")]
         if profiler::phase_trace_enabled() {
             println!(
