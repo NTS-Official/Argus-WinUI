@@ -241,6 +241,7 @@ impl Desktop {
                 "mode": self.process.details_mode.key(),
                 "shown": self.details_shown(),
             });
+            layout["pagePresented"] = json!(self.page_is_presented(window));
             layout["settingsSearchSelection"] = self
                 .overlay
                 .inputs
