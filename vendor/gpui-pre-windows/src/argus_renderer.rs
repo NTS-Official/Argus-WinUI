@@ -70,6 +70,34 @@ impl DirectXRenderer {
                 .is_some_and(|c| c.charts.is_software())
     }
 
+    fn overlay_attached(&self) -> bool {
+        self.direct_composition
+            .as_ref()
+            .is_some_and(|comp| comp.overlay.is_some())
+    }
+
+    pub(crate) fn present_retry_after_vblanks(
+        &self,
+        scene: &Scene,
+        outcome: PresentOutcome,
+    ) -> Option<u8> {
+        match outcome {
+            PresentOutcome::Committed => None,
+            PresentOutcome::Busy => Some(1),
+            PresentOutcome::Unflipped => {
+                let new_page =
+                    scene.page_epoch.is_some() && scene.page_epoch != self.presented_page_epoch;
+                let handoff = self.swapchain_bind_pending
+                    || self.restore_root_pending
+                    || self.overlay_attached();
+                // The clock parks hidden windows and wakes them on restore.
+                // DXGI can also decline flips while Windows still reports the
+                // window as visible. Avoid repainting it at the refresh rate.
+                (new_page || handoff).then_some(8)
+            }
+        }
+    }
+
     pub(crate) fn is_device_lost(&self) -> bool {
         self.recovery_required
             || self
@@ -586,11 +614,7 @@ impl DirectXRenderer {
         // A fixed dim can already be visible on the flat window when a
         // replacement device first becomes available for layered drawing.
         self.overlay_clock = scene.overlay_fade.map(|(fade, _)| (fade, fade));
-        if self
-            .direct_composition
-            .as_ref()
-            .is_some_and(|comp| comp.overlay.is_some())
-        {
+        if self.overlay_attached() {
             return self.finish_composition_overlay(scene, background_appearance);
         }
         let force = scene.force_full_redraw.replace(false) || self.fresh.len() > 4096;
@@ -729,8 +753,8 @@ impl DirectXRenderer {
             timing.present(started.elapsed().as_secs_f64() * 1_000_000.);
         }
         let outcome = outcome?;
-        if outcome == PresentOutcome::Busy {
-            return Ok(PresentOutcome::Busy);
+        if outcome != PresentOutcome::Committed {
+            return Ok(outcome);
         }
         // A changed device takes the window once it has presented a frame;
         // after a failed or deferred present the old frame stays until recovery.
