@@ -70,9 +70,10 @@ fn draw(hwnd: HWND, devices: &DirectXDevices) -> Result<()> {
             });
             scene.finish();
             scene.force_full_redraw.set(true);
+            // This hidden window exercises the driver even when DXGI declines a flip.
             if matches!(
                 renderer.draw(&scene, WindowBackgroundAppearance::Opaque)?,
-                PresentOutcome::Presented
+                PresentOutcome::Committed | PresentOutcome::Unflipped
             ) {
                 presented += 1;
                 if presented == 3 {
