@@ -409,8 +409,7 @@ impl Desktop {
                 nav_indicator::Axis::Vertical
             },
             p.accent,
-            window,
-            cx.reduce_motion(),
+            cx,
         );
         drop(indicator);
         let nav_scroll = window
@@ -443,6 +442,7 @@ impl Desktop {
                 cx,
             );
         };
+        let settings_icon = self.nav_settings_icon(window, cx);
         let entry = |index: usize, page: Page, glyph: &'static str| {
             let name = &names[index];
             let chosen = index == selected;
@@ -452,7 +452,9 @@ impl Desktop {
             let settings = page == Page::Settings;
             let moving_glyph = || {
                 if settings {
-                    self.nav_settings_icon(window)
+                    settings_icon()
+                } else if top && morphing {
+                    theme::glyph(glyph).into_any_element()
                 } else {
                     self.moving_icon(&control, glyph, None, None)
                 }
@@ -548,11 +550,7 @@ impl Desktop {
                                 div()
                                     .relative()
                                     .flex_shrink_0()
-                                    .child(if settings {
-                                        self.nav_settings_icon(window)
-                                    } else {
-                                        theme::glyph(glyph).into_any_element()
-                                    })
+                                    .child(moving_glyph())
                                     .children(dot().map(|dot| dot.top(px(-2.)).right(px(-3.)))),
                             ),
                         )

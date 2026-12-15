@@ -2,8 +2,9 @@
 use super::mirror::PlacedAt;
 use argus_view_logic::motion::indicator::{Capsule, Motion, Rect, Selection};
 use gpui_kit::gpui::{
-    AnyElement, Bounds, Corners, Hsla, IntoElement, Pixels, Point, RenderImage, Rgba, Styled,
-    Window, canvas, fill, point, px, size,
+    AnyElement, App, AppContext, Bounds, Context, Corners, Entity, Hsla, IntoElement,
+    ParentElement, Pixels, Point, Render, RenderImage, Rgba, StyleRefinement, Styled, Window,
+    canvas, div, fill, point, px, size,
 };
 use std::{cell::RefCell, collections::VecDeque, sync::Arc, time::Instant};
 
@@ -13,20 +14,35 @@ const RADIUS: f32 = 2.;
 const CACHED_MASKS: usize = 16;
 
 pub(super) struct SelectionIndicator<K> {
-    selection: Selection<K>,
+    view: Option<Entity<IndicatorView<K>>>,
+    reset_pending: bool,
 }
 
 impl<K> Default for SelectionIndicator<K> {
     fn default() -> Self {
         Self {
-            selection: Selection::default(),
+            view: None,
+            reset_pending: false,
         }
     }
 }
 
-impl<K: Copy + Eq> SelectionIndicator<K> {
+struct Target<K> {
+    key: K,
+    rect: Rect,
+    axis: Axis,
+    accent: Hsla,
+}
+
+struct IndicatorView<K> {
+    selection: Selection<K>,
+    target: Target<K>,
+}
+
+impl<K: Copy + Eq + 'static> SelectionIndicator<K> {
     pub(super) fn reset(&mut self) {
-        self.selection.reset();
+        // The top tabs can change width every frame. Keep the view across reflows.
+        self.reset_pending = true;
     }
 
     /// Draws capsules relative to an absolute child at the origin of the rail.
@@ -36,38 +52,78 @@ impl<K: Copy + Eq> SelectionIndicator<K> {
         selection: Option<(K, Bounds<Pixels>)>,
         axis: Axis,
         accent: Hsla,
-        window: &Window,
-        reduced: bool,
-    ) -> Vec<AnyElement> {
-        let target = selection.and_then(|(key, bounds)| {
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            (width > 0. && height > 0.).then_some((
-                key,
-                Rect {
-                    x: f32::from(bounds.origin.x),
-                    y: f32::from(bounds.origin.y),
-                    width,
-                    height,
-                },
-            ))
-        });
-        let motion = if reduced {
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let Some((key, bounds)) = selection
+            .filter(|(_, bounds)| bounds.size.width > px(0.) && bounds.size.height > px(0.))
+        else {
+            self.reset();
+            return None;
+        };
+        let target = Target {
+            key,
+            rect: Rect {
+                x: bounds.origin.x.into(),
+                y: bounds.origin.y.into(),
+                width: bounds.size.width.into(),
+                height: bounds.size.height.into(),
+            },
+            axis,
+            accent,
+        };
+        let reset = std::mem::take(&mut self.reset_pending);
+        let view = if let Some(view) = &self.view {
+            view.update(cx, |view, _| {
+                if reset {
+                    view.selection.reset();
+                }
+                view.target = target;
+            });
+            view
+        } else {
+            self.view.insert(cx.new(|_| IndicatorView {
+                selection: Selection::default(),
+                target,
+            }))
+        };
+        // The stretch must never change the scroll extent or intercept input.
+        // Horizontal positions are measured, vertical ones follow the leading edge.
+        let layer = div().absolute().top_0().size(px(0.));
+        let layer = match axis {
+            Axis::Horizontal => layer.left_at(px(0.)),
+            Axis::Vertical => layer.left_0(),
+        };
+        let indicator = view
+            .clone()
+            .cached(StyleRefinement::default().size(px(0.)))
+            .following();
+        Some(layer.child(indicator).into_any_element())
+    }
+}
+
+impl<K: Copy + Eq + 'static> Render for IndicatorView<K> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Target {
+            key,
+            rect,
+            axis,
+            accent,
+        } = self.target;
+        let motion = if cx.reduce_motion() {
             Motion::Snap
         } else {
             Motion::Animate
         };
-        let Some(frame) = self.selection.sample(target, axis, Instant::now(), motion) else {
-            return Vec::new();
-        };
+        let frame = self
+            .selection
+            .sample(Some((key, rect)), axis, Instant::now(), motion)
+            .expect("a visible indicator has a target");
         if frame.outgoing.is_some() {
-            window.request_animation_frame();
+            window.request_isolated_animation_frame();
         }
-        // Paint outside the zero-sized canvas so the stretch never changes
-        // its rail's scroll extent or intercepts any pointer input.
         let mirrored_vertical =
             axis == Axis::Vertical && gpui_kit::gpui::is_right_to_left_interface();
-        let layer = canvas(
+        canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
                 for mut capsule in frame.outgoing.into_iter().chain([frame.incoming]) {
@@ -78,16 +134,7 @@ impl<K: Copy + Eq> SelectionIndicator<K> {
                 }
             },
         )
-        .absolute()
-        .top_0()
-        .size(px(0.));
-        // Horizontal targets come from measured slots. Vertical targets
-        // are relative to the leading edge, including in mirrored rails.
-        let layer = match axis {
-            Axis::Horizontal => layer.left_at(px(0.)),
-            Axis::Vertical => layer.left_0(),
-        };
-        vec![layer.into_any_element()]
+        .size(px(0.))
     }
 }
 

@@ -10,7 +10,7 @@ For visible windows on a hardware adapter without outputs, `paint_messages.rs` d
 
 `src/adapter_selection.rs` exposes the first DXGI candidate for background presentation testing. It uses the existing preferred-slot selection and skips the host filter during this lookup. Only the filter on the actual device decides whether to use the result.
 
-`src/adapter_selection.rs` applies the host's driver compatibility filter before Direct3D device creation and when listing selectable hardware. Automatic selection, explicit requests, retries and device recovery skip rejected adapters without changing the request. Software adapters remain eligible. For NVIDIA Smooth Motion (#357), a separate process runs `src/presentation_probe.rs` on the requested LUID, exercises DirectXRenderer on a hidden HWND at two sizes and checks for device loss. Only a successful hardware run qualifies that adapter for the host.
+`src/adapter_selection.rs` applies the host's driver compatibility filter before Direct3D device creation and when listing selectable hardware. Automatic selection, explicit requests, retries and device recovery skip rejected adapters without changing the request. Software adapters remain eligible. For NVIDIA Smooth Motion (#357), a separate process runs `src/presentation_probe.rs` on the requested LUID, exercises DirectXRenderer on a hidden HWND at two sizes and checks for device loss. Only a successful hardware run qualifies that adapter for the host. The hidden probe counts both `Committed` and `Unflipped` submissions because DXGI can decline a flip for a hidden window.
 
 For initially hidden popups, `src/popup_size.rs` passes an estimate of the requested size to `CreateWindowExW` so the first hidden paint of a desktop monitor or tray flyout can use a small swap chain. The native origin keeps its default. Final client sizing and placement still follow the measured border and display scale.
 
@@ -24,9 +24,11 @@ a committed DirectComposition visual report `PresentOutcome::Committed`; a
 non-error `Present1` status that does not flip reports `Unflipped` and leaves
 captures unavailable. `src/page_paint.rs` draws the selected primitives,
 including chart sprites, into a Direct3D target. On opaque windows it keeps the
-solid backdrop under RGB subpixel text. `src/page_paint_atlas.rs`
-copies its viewport to the atlas on the GPU, and releases the tile when the
-last capture or cached scene lets go. The static premultiplied sprite
+solid backdrop under RGB subpixel text. `src/page_paint_atlas.rs` registers
+the render target directly with `DirectXAtlasTextures::publish_page` in
+`src/directx_atlas.rs`. A dedicated tile reserves the entire texture and
+samples only the page viewport, saving a second texture and a GPU copy.
+The last capture or cached scene releases it. The static premultiplied sprite
 fades the combined page and stays off the moving chart path. Exit frames are
 presented in full to keep the page's pose consistent across the swap chain.
 Captures become unavailable after device changes, resizes, skipped, deferred

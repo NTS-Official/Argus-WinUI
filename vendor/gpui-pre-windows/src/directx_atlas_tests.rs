@@ -3,6 +3,78 @@
 use super::*;
 
 #[test]
+fn page_paint_uses_its_render_target_until_discarded() {
+    use std::sync::Arc;
+    use windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET;
+
+    let Some(atlas) = create_atlas() else { return };
+    let atlas = Arc::new(atlas);
+    let region = Bounds {
+        origin: Point {
+            x: DevicePixels(171),
+            y: DevicePixels(63),
+        },
+        size: Size {
+            width: DevicePixels(676),
+            height: DevicePixels(468),
+        },
+    };
+    let mut target = None;
+    unsafe {
+        atlas
+            .0
+            .lock()
+            .backend
+            .device
+            .CreateTexture2D(
+                &D3D11_TEXTURE2D_DESC {
+                    Width: region.right().0 as u32,
+                    Height: region.bottom().0 as u32,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut target),
+            )
+            .unwrap();
+    }
+    let target = target.unwrap();
+    let capture = atlas.store_page_paint(target.clone(), region).unwrap();
+    let tile = capture.tile().unwrap();
+    assert_eq!(tile.bounds, region);
+    assert_eq!(
+        atlas
+            .0
+            .lock()
+            .backend
+            .texture(tile.texture_id)
+            .unwrap()
+            .texture,
+        target
+    );
+    let chart = insert_tile(
+        &atlas,
+        make_image_key(1),
+        Size {
+            width: DevicePixels(256),
+            height: DevicePixels(48),
+        },
+    );
+    assert_ne!(chart.texture_id, tile.texture_id);
+    capture.discard();
+    assert!(capture.tile().is_none());
+    assert!(atlas.get_texture_view(tile.texture_id).is_none());
+    assert!(atlas.get_texture_view(chart.texture_id).is_some());
+}
+
+#[test]
 fn popups_start_with_compact_pages_and_text_grows_on_demand() {
     let Some(atlas) = create_atlas() else { return };
     atlas.prepare_popup();

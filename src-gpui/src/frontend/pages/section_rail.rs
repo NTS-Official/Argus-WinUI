@@ -844,13 +844,9 @@ impl Desktop {
                 },
             )
         });
-        let capsules = state.indicator.draw(
-            selected_capsule,
-            Axis::Vertical,
-            p.accent,
-            window,
-            cx.reduce_motion(),
-        );
+        let capsules = state
+            .indicator
+            .draw(selected_capsule, Axis::Vertical, p.accent, cx);
         let least = rail_width + GAP + CONTENT;
         let lead = if narrow { 0. } else { rail_width + GAP };
         let most = if narrow { least } else { lead + WIDEST };
