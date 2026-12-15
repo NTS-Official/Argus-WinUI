@@ -40,42 +40,29 @@ impl Drop for PagePaintTile {
 }
 
 impl DirectXAtlas {
-    /// Copies a premultiplied render target into a native atlas tile without
-    /// reading it back or keeping a CPU copy of the image.
-    pub(crate) fn copy_page_paint(
+    /// Publish the finished render target itself, after drawing has released
+    /// the atlas lock and unbound the target from the output merger.
+    pub(crate) fn store_page_paint(
         self: &Arc<Self>,
-        source: &ID3D11Texture2D,
-        region: D3D11_BOX,
+        target: ID3D11Texture2D,
+        region: Bounds<DevicePixels>,
     ) -> anyhow::Result<Rc<dyn PlatformPagePaintTexture>> {
         static NEXT_PAGE: AtomicU64 = AtomicU64::new(1);
         let key = AtlasKey::PagePaint(NEXT_PAGE.fetch_add(1, Ordering::Relaxed));
-        let size = Size {
-            width: DevicePixels((region.right - region.left) as i32),
-            height: DevicePixels((region.bottom - region.top) as i32),
+        let extent = Size {
+            width: region.right(),
+            height: region.bottom(),
         };
         let tile = self
             .0
             .lock()
             .get_or_insert_tile(key.clone(), |backend, kind| {
-                let Some(tile) = backend.allocate(size, kind) else {
+                // Reserve the whole texture so no other tile can pin it after the
+                // transition. The sprite samples only the page in window coordinates.
+                let Some(mut tile) = backend.publish_page(kind, target, extent, extent) else {
                     return Ok(None);
                 };
-                let Some(texture) = backend.texture(tile.texture_id) else {
-                    backend.remove(tile);
-                    anyhow::bail!("allocated page tile has no texture");
-                };
-                unsafe {
-                    backend.device_context.CopySubresourceRegion(
-                        &texture.texture,
-                        0,
-                        tile.bounds.origin.x.0 as u32,
-                        tile.bounds.origin.y.0 as u32,
-                        0,
-                        source,
-                        0,
-                        Some(&region),
-                    );
-                }
+                tile.bounds = region;
                 backend.fresh.insert((tile.texture_id, tile.tile_id.0));
                 Ok(Some(tile))
             })?

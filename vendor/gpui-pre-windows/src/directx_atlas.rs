@@ -375,26 +375,11 @@ impl DirectXAtlasTextures {
             }
             self.polychrome_textures.free_list.push(index);
         }
-        let pixel_format;
-        let bind_flag;
-        let bytes_per_pixel;
-        match kind {
-            AtlasTextureKind::Monochrome | AtlasTextureKind::Coverage => {
-                pixel_format = DXGI_FORMAT_R8_UNORM;
-                bind_flag = D3D11_BIND_SHADER_RESOURCE;
-                bytes_per_pixel = 1;
-            }
-            AtlasTextureKind::Polychrome => {
-                pixel_format = DXGI_FORMAT_B8G8R8A8_UNORM;
-                bind_flag = D3D11_BIND_SHADER_RESOURCE;
-                bytes_per_pixel = 4;
-            }
-            AtlasTextureKind::Subpixel => {
-                pixel_format = DXGI_FORMAT_R8G8B8A8_UNORM;
-                bind_flag = D3D11_BIND_SHADER_RESOURCE;
-                bytes_per_pixel = 4;
-            }
-        }
+        let pixel_format = match kind {
+            AtlasTextureKind::Monochrome | AtlasTextureKind::Coverage => DXGI_FORMAT_R8_UNORM,
+            AtlasTextureKind::Polychrome => DXGI_FORMAT_B8G8R8A8_UNORM,
+            AtlasTextureKind::Subpixel => DXGI_FORMAT_R8G8B8A8_UNORM,
+        };
         let texture_desc = D3D11_TEXTURE2D_DESC {
             Width: size.width.0 as u32,
             Height: size.height.0 as u32,
@@ -406,7 +391,7 @@ impl DirectXAtlasTextures {
                 Quality: 0,
             },
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: bind_flag.0 as u32,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
@@ -418,8 +403,16 @@ impl DirectXAtlasTextures {
                 .CreateTexture2D(&texture_desc, None, Some(&mut texture))
                 .ok()?;
         }
-        let texture = texture.unwrap();
+        self.publish_page(kind, texture?, size, min_size)
+    }
 
+    fn publish_page(
+        &mut self,
+        kind: AtlasTextureKind,
+        texture: ID3D11Texture2D,
+        size: Size<DevicePixels>,
+        min_size: Size<DevicePixels>,
+    ) -> Option<AtlasTile> {
         let texture_list = match kind {
             AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
             AtlasTextureKind::Polychrome | AtlasTextureKind::Coverage => {
@@ -440,7 +433,10 @@ impl DirectXAtlasTextures {
                 index: index.unwrap_or(texture_list.textures.len()) as u32,
                 kind,
             },
-            bytes_per_pixel,
+            bytes_per_pixel: match kind {
+                AtlasTextureKind::Monochrome | AtlasTextureKind::Coverage => 1,
+                AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel => 4,
+            },
             allocator: etagere::BucketedAtlasAllocator::new(device_size_to_etagere(size)),
             texture,
             view,

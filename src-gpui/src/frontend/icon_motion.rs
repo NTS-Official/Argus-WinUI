@@ -311,24 +311,45 @@ impl NavSettingsGear {
     }
 }
 
-impl Desktop {
-    pub(in crate::frontend) fn nav_settings_icon(&self, window: &Window) -> AnyElement {
+/// The tab owns the hitbox, so only the glyph needs to draw during a turn.
+struct SettingsIcon(Rc<RefCell<NavSettingsGear>>);
+
+impl Render for SettingsIcon {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let glyph = theme::glyph("SettingsIcon");
-        if self.nav.icon_motions.still.get() {
-            return glyph.into_any_element();
-        }
-        let mut gear = self.nav.icon_motions.settings_gear.borrow_mut();
+        let mut gear = self.0.borrow_mut();
         gear.cancel_inactive_press(window);
         let sample = gear.motion.sample(Instant::now());
         if sample.needs_frame {
-            window.request_animation_frame();
+            window.request_isolated_animation_frame();
         }
         if sample.degrees == 0. || sample.degrees == 360. {
-            return glyph.into_any_element();
+            return glyph;
         }
-        glyph
-            .transform(Transformation::rotate(radians(sample.degrees.to_radians())))
-            .into_any_element()
+        glyph.transform(Transformation::rotate(radians(sample.degrees.to_radians())))
+    }
+}
+
+impl Desktop {
+    pub(super) fn nav_settings_icon(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl Fn() -> AnyElement + use<> {
+        let motions = &self.nav.icon_motions;
+        let icon = (!motions.still.get()).then(|| {
+            window.use_keyed_state("settings-gear", cx, |_, _| {
+                SettingsIcon(motions.settings_gear.clone())
+            })
+        });
+        move || match &icon {
+            Some(view) => view
+                .clone()
+                .cached(StyleRefinement::default().size_4())
+                .following()
+                .into_any_element(),
+            None => theme::glyph("SettingsIcon").into_any_element(),
+        }
     }
 
     /// Observe the tab's entire hitbox and leave input for the tab to handle.

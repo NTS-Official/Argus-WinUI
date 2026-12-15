@@ -3,7 +3,8 @@ use super::*;
 impl DirectXRenderer {
     pub(crate) fn record_page_paint(&mut self, scene: &Scene, outcome: &Result<PresentOutcome>) {
         let committed = !self.skip_draws && matches!(outcome, Ok(PresentOutcome::Committed));
-        self.presented_page = committed.then_some((scene.paint_revision, [self.width, self.height]));
+        self.presented_page =
+            committed.then_some((scene.paint_revision, [self.width, self.height]));
         if committed {
             self.presented_page_epoch = scene.page_epoch;
         }
@@ -27,17 +28,10 @@ impl DirectXRenderer {
         {
             return None;
         }
-        let region = D3D11_BOX {
-            left: left as u32,
-            top: top as u32,
-            right: right as u32,
-            bottom: bottom as u32,
-            front: 0,
-            back: 1,
-        };
+        let region = clip.map(DevicePixels::from);
         match self
-            .render_page_paint(&page)
-            .and_then(|target| self.atlas.copy_page_paint(&target, region))
+            .render_page_paint(&page, region)
+            .and_then(|target| self.atlas.store_page_paint(target, region))
         {
             Ok(texture) => Some((clip, texture)),
             Err(error) => {
@@ -47,7 +41,11 @@ impl DirectXRenderer {
         }
     }
 
-    fn render_page_paint(&mut self, scene: &Scene) -> Result<ID3D11Texture2D> {
+    fn render_page_paint(
+        &mut self,
+        scene: &Scene,
+        region: Bounds<DevicePixels>,
+    ) -> Result<ID3D11Texture2D> {
         let devices = self
             .devices
             .as_ref()
@@ -56,8 +54,10 @@ impl DirectXRenderer {
             let mut texture = None;
             devices.device.CreateTexture2D(
                 &D3D11_TEXTURE2D_DESC {
-                    Width: self.width,
-                    Height: self.height,
+                    // Keep the window viewport for glyph positions and dithering.
+                    // Nothing outside the page's right and bottom edges is sampled.
+                    Width: region.right().0 as u32,
+                    Height: region.bottom().0 as u32,
                     MipLevels: 1,
                     ArraySize: 1,
                     Format: RENDER_TARGET_FORMAT,
@@ -66,7 +66,7 @@ impl DirectXRenderer {
                         Quality: 0,
                     },
                     Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                    BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
                     ..Default::default()
                 },
                 None,
