@@ -431,21 +431,20 @@ impl DirectXAtlasTextures {
                 .ok()?;
             [view]
         };
+        let bytes_per_pixel = match kind {
+            AtlasTextureKind::Monochrome | AtlasTextureKind::Coverage => 1,
+            AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel => 4,
+        };
         let mut atlas_texture = DirectXAtlasTexture {
             accounting: crate::memory_stats::Page::new(
                 Some(kind),
-                u64::from(texture_desc.Width)
-                    * u64::from(texture_desc.Height)
-                    * u64::from(bytes_per_pixel),
+                size.width.0 as u64 * size.height.0 as u64 * u64::from(bytes_per_pixel),
             ),
             id: AtlasTextureId {
                 index: index.unwrap_or(texture_list.textures.len()) as u32,
                 kind,
             },
-            bytes_per_pixel: match kind {
-                AtlasTextureKind::Monochrome | AtlasTextureKind::Coverage => 1,
-                AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel => 4,
-            },
+            bytes_per_pixel,
             allocator: etagere::BucketedAtlasAllocator::new(device_size_to_etagere(size)),
             texture,
             view,

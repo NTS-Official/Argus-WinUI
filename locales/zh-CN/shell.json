@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "正在读取进程…",
   "nav": {
+    "back": "返回",
     "expand": "展开导航",
     "collapse": "收起导航",
     "resize": "调整导航栏宽度"

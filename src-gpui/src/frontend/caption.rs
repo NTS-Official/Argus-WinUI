@@ -19,6 +19,42 @@ pub(super) const KEEP_ON_TOP: &str = "alwaysOnTop";
 pub(super) const KEEP_ON_TOP_BUTTON: &str = "caption-on-top";
 
 impl Desktop {
+    fn back_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let control: SharedString = "caption-back".into();
+        let title = label("shell.nav.back");
+        let theme = cx.theme();
+        let hover = theme.secondary_hover;
+        let press = theme.secondary_active;
+        let enabled = self.nav.back_stack.can_go_back();
+        div()
+            .id(control.clone())
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .relative()
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .text_color(theme.foreground)
+            .tooltip(move |window, cx| widgets::tooltip(title.clone(), window, cx))
+            .when(enabled, |button| {
+                button
+                    .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.act(FrontendAction::Back, window, cx)
+                        }),
+                    )
+                    .child(self.moving_icon(&control, "ArrowLeftIcon", None, Some(px(16.))))
+                    .child(self.icon_probe(&control))
+            })
+            .when(!enabled, |button| {
+                button.opacity(0.36).child(theme::glyph("ArrowLeftIcon"))
+            })
+    }
+
     /// Whether the main window stays above other windows.
     pub(super) fn keeps_on_top(&self) -> bool {
         self.prefs.get(KEEP_ON_TOP, false)
@@ -56,6 +92,15 @@ impl Desktop {
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 GlobalState::suppress_text_selection(cx)
             })
+            .child(
+                div()
+                    .h_full()
+                    .pl(px(8.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .child(self.back_button(cx)),
+            )
             .child(
                 div()
                     .h_full()

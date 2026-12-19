@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "正在讀取處理程序…",
   "nav": {
+    "back": "返回",
     "expand": "展開導覽",
     "collapse": "收合導覽",
     "resize": "調整導覽列寬度"

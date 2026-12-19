@@ -128,6 +128,7 @@ pub(in crate::frontend) enum FrontendAction {
     /// round when it is ordered by it already.
     Sort(tables::SortColumn),
     Page(Page),
+    Back,
     View(ProcessView),
     ConnectionView(ConnectionView),
     Select(String),
@@ -679,6 +680,7 @@ impl Desktop {
                 font_size,
                 page,
                 page_epoch: 0,
+                back_stack: Default::default(),
                 page_motion: None,
                 page_viewport: Default::default(),
                 entrance_queued: false,
@@ -1096,7 +1098,7 @@ impl Render for DesktopRoot {
             .child(page_motion::PageLayer::new(
                 self.hundred.clone(),
                 viewport,
-                page_motion::Layer::Overlay,
+                page_motion::Layer::LastOverlay,
             ))
             .child(self.scrim.clone())
     }

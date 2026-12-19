@@ -26,7 +26,9 @@ captures unavailable. `src/page_paint.rs` draws the selected primitives,
 including chart sprites, into a Direct3D target. On opaque windows it keeps the
 solid backdrop under RGB subpixel text. `src/page_paint_atlas.rs` registers
 the render target directly with `DirectXAtlasTextures::publish_page` in
-`src/directx_atlas.rs`. A dedicated tile reserves the entire texture and
+`src/directx_atlas.rs`. Both allocated and reused textures are counted at
+their actual dimensions and pixel depth when published to the atlas.
+A dedicated tile reserves the entire texture and
 samples only the page viewport, saving a second texture and a GPU copy.
 The last capture or cached scene releases it. The static premultiplied sprite
 fades the combined page and stays off the moving chart path. Exit frames are

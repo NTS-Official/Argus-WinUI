@@ -1,4 +1,4 @@
-//! Forward page navigation. The route changes immediately; the outgoing
+//! Page navigation. The route changes immediately; the outgoing
 //! picture is paint only, and input and accessibility belong to the route.
 use super::*;
 use argus_view_logic::motion::page::{ENTER, EXIT, Transition};
@@ -10,6 +10,7 @@ pub(super) struct Viewport {
     bounds: Bounds<Pixels>,
     background: Hsla,
     moving: bool,
+    fade: f32,
 }
 
 pub(super) struct PageMotion {
@@ -42,7 +43,13 @@ impl Desktop {
             .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
     }
 
-    pub(super) fn start_page_motion(&mut self, next: Page, window: &mut Window, cx: &App) {
+    pub(super) fn start_page_motion(
+        &mut self,
+        next: Page,
+        side_motion: Transition,
+        window: &mut Window,
+        cx: &App,
+    ) {
         if cx.reduce_motion() || !self.page_window_shown() {
             self.finish_page_motion();
             return;
@@ -51,7 +58,7 @@ impl Desktop {
         let right_to_left = gpui_kit::gpui::is_right_to_left_interface();
         let direction = |from: Page| {
             if !top {
-                Transition::Entrance
+                side_motion
             } else if (next.index() > from.index()) != right_to_left {
                 Transition::FromRight
             } else {
@@ -155,7 +162,10 @@ impl Desktop {
             && motion.dpi == window.scale_factor()
             && motion.ui_scale == self.nav.ui_scale
             && motion.right_to_left == gpui_kit::gpui::is_right_to_left_interface()
-            && (motion.incoming != Transition::Entrance) == top
+            && matches!(
+                motion.incoming,
+                Transition::FromLeft | Transition::FromRight
+            ) == top
             && match &motion.stage {
                 Stage::Leaving { image, .. } => window.page_capture_is_valid(image),
                 Stage::Entering(started) => started.get().is_none_or(|at| at.elapsed() < ENTER),
@@ -222,6 +232,7 @@ impl Desktop {
             }
         });
         let mut offset = Point::default();
+        let mut opacity = 1.;
         let mut content = div()
             .relative()
             .size_full()
@@ -233,6 +244,7 @@ impl Desktop {
         if let Some((transition, started)) = &entering {
             let pose = transition.entering(started.get().map_or(Duration::ZERO, |at| at.elapsed()));
             offset = window.pixel_snap_point(point(px(pose.x), px(pose.y)));
+            opacity = pose.opacity;
             // The cached view's hitboxes are at rest throughout a visual
             // transform. A pointer must not land on the wrong row.
             if *transition != Transition::Entrance || offset != Point::default() {
@@ -255,6 +267,7 @@ impl Desktop {
             self.nav.page_viewport.clone(),
             Layer::Body {
                 background: self.nav.palette.background,
+                fade: 1. - opacity,
                 epoch: self.nav.page_epoch,
                 starting_at: entering.map(|(_, started)| started),
             },
@@ -265,10 +278,12 @@ impl Desktop {
 pub(super) enum Layer {
     Body {
         background: Hsla,
+        fade: f32,
         epoch: u64,
         starting_at: Option<Rc<Cell<Option<Instant>>>>,
     },
     Overlay,
+    LastOverlay,
 }
 
 /// Mark the page's disjoint paint ranges for on-demand capture, and keep
@@ -322,6 +337,7 @@ impl Element for PageLayer {
     ) -> Viewport {
         if let Layer::Body {
             background,
+            fade,
             starting_at,
             ..
         } = &self.layer
@@ -330,6 +346,7 @@ impl Element for PageLayer {
                 bounds: bounds.intersect(&window.content_mask().bounds),
                 background: *background,
                 moving: starting_at.is_some(),
+                fade: *fade,
             });
         }
         let viewport = self.viewport.get();
@@ -359,6 +376,9 @@ impl Element for PageLayer {
                     window.with_visual_clip(bounds, |window| self.child.paint(window, cx));
                 } else {
                     self.child.paint(window, cx);
+                }
+                if matches!(self.layer, Layer::LastOverlay) && viewport.fade > 0. {
+                    window.paint_quad(fill(bounds, viewport.background.opacity(viewport.fade)));
                 }
             });
         }

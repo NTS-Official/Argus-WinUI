@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "Prozesse werden gelesen…",
   "nav": {
+    "back": "Zurück",
     "expand": "Navigation erweitern",
     "collapse": "Navigation einklappen",
     "resize": "Größe der Navigation ändern"

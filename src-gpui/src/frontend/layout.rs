@@ -858,7 +858,7 @@ impl Desktop {
             .flex_shrink_0()
             // Spanning the side pane lines the search box up with the page.
             .when(!navigation_at_top, |d| {
-                d.min_w(px(self.visible_side_nav_width(window)) - px(8.))
+                d.min_w(px(self.visible_side_nav_width(window)) - px(48.))
             })
             .text_size(theme::font(14.))
             .text_color(p.ink)

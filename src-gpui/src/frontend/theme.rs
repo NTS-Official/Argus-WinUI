@@ -774,6 +774,7 @@ pub fn icon(name: &str, color: Hsla) -> Icon {
 /// its left.
 pub fn glyph(name: &str) -> Icon {
     let name = match name {
+        "ArrowLeftIcon" if gpui_kit::gpui::is_right_to_left_interface() => "ArrowRightIcon",
         "GoToIcon" | "ArrowRightIcon" if gpui_kit::gpui::is_right_to_left_interface() => {
             "ArrowLeftIcon"
         }

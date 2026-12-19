@@ -5,6 +5,15 @@ import test from "node:test";
 const workflow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
 const wingetWorkflow = readFileSync(new URL("../../.github/workflows/winget.yml", import.meta.url), "utf8");
 
+test("WinUI downloads use the verified build with its fork suffix and no signing secrets", () => {
+  const winui = readFileSync(new URL("../../.github/workflows/winui-release.yml", import.meta.url), "utf8");
+  assert.deepEqual(keys(winui), []);
+  assert.doesNotMatch(winui, /\$\$\{\{/);
+  assert.match(winui, /ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
+  assert.match(winui, /VERSION: \$\{\{ needs\.verify\.outputs\.version \}\}/);
+  assert.ok(winui.includes("Argus_${VERSION}+${ARGUS_BUILD_METADATA}_x64-setup.exe"));
+});
+
 // The update signing secrets, as GitHub expressions name them: `secrets.NAME`
 // or `secrets['NAME']`, in any case.
 const SECRETS = ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "ARGUS_PQ_SIGNING_KEY"];

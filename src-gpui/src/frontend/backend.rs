@@ -1234,6 +1234,7 @@ impl Desktop {
         let shows_details = matches!(
             action,
             FrontendAction::Page(_)
+                | FrontendAction::Back
                 | FrontendAction::Select(_)
                 | FrontendAction::Pick(_)
                 | FrontendAction::Details(_)
@@ -1251,10 +1252,19 @@ impl Desktop {
                 self.set_sort(tables::Sort { key, descending });
                 self.rebuild_rows(false, cx);
             }
-            FrontendAction::Page(page) => {
+            FrontendAction::Page(_) | FrontendAction::Back => {
+                use argus_view_logic::motion::page::Transition;
+                let (page, side_motion) = if let FrontendAction::Page(page) = action {
+                    self.nav.back_stack.visit(self.nav.page, page);
+                    (page, Transition::Entrance)
+                } else if let Some(page) = self.nav.back_stack.go_back() {
+                    (page, Transition::Return)
+                } else {
+                    return;
+                };
                 self.process.details_hold = None;
                 if self.nav.page != page {
-                    self.start_page_motion(page, window, cx);
+                    self.start_page_motion(page, side_motion, window, cx);
                     self.nav.page_epoch = self.nav.page_epoch.wrapping_add(1);
                     self.overlay.drop_select();
                     // The page left keeps its text shaped for when it comes

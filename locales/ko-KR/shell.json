@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "프로세스 정보를 읽는 중…",
   "nav": {
+    "back": "뒤로",
     "expand": "탐색 모음 펼치기",
     "collapse": "탐색 모음 접기",
     "resize": "탐색 모음 너비 조절"

@@ -238,6 +238,7 @@ pub(in crate::frontend) struct NavigationChromeState {
     pub font_size: u32,
     pub page: Page,
     pub page_epoch: u64,
+    pub back_stack: argus_view_logic::page::BackStack,
     pub page_motion: Option<page_motion::PageMotion>,
     pub page_viewport: Rc<Cell<page_motion::Viewport>>,
     /// Deferred desktop render / connection build waiting for entrance end.

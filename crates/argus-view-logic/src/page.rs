@@ -29,6 +29,31 @@ pub enum Page {
     About,
 }
 
+#[derive(Default)]
+pub struct BackStack(std::collections::VecDeque<Page>);
+
+impl BackStack {
+    const LIMIT: usize = 128;
+
+    pub fn visit(&mut self, current: Page, next: Page) {
+        if current == next {
+            return;
+        }
+        if self.0.len() == Self::LIMIT {
+            self.0.pop_front();
+        }
+        self.0.push_back(current);
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    pub fn go_back(&mut self) -> Option<Page> {
+        self.0.pop_back()
+    }
+}
+
 impl Page {
     /// Every page, in the navigation's order (Ctrl+1 and up).
     pub const ALL: [Page; 9] = [
@@ -136,6 +161,20 @@ impl serde::Serialize for Page {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn back_skips_reselection_and_consumes_each_visit_once() {
+        use super::{BackStack, Page::*};
+        let mut history = BackStack::default();
+        history.visit(Processes, Settings);
+        history.visit(Settings, Settings);
+        history.visit(Settings, Processes);
+        assert!(history.can_go_back());
+        assert_eq!(history.go_back(), Some(Settings));
+        assert_eq!(history.go_back(), Some(Processes));
+        assert!(!history.can_go_back());
+        assert_eq!(history.go_back(), None);
+    }
+
     use super::{Page, SearchTarget};
 
     #[test]

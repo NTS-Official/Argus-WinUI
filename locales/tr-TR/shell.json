@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "İşlemler okunuyor…",
   "nav": {
+    "back": "Geri",
     "expand": "Gezinmeyi genişlet",
     "collapse": "Gezinmeyi daralt",
     "resize": "Gezinmeyi yeniden boyutlandır"

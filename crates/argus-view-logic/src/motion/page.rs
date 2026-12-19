@@ -1,4 +1,4 @@
-//! The forward navigation storyboards used by WinUI's Frame.
+//! The navigation storyboards used by WinUI's Frame.
 use super::bezier;
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ pub const ENTER: Duration = Duration::from_millis(300);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transition {
     Entrance,
+    Return,
     FromLeft,
     FromRight,
 }
@@ -29,7 +30,7 @@ impl Pose {
 
 impl Transition {
     /// Sample the old page before the new page becomes visible. See the
-    /// forward cases in WinUI's `ThemeTransitions.cpp` at 1b5b1a0c.
+    /// cases in WinUI's `ThemeTransitions.cpp` at 1b5b1a0c.
     pub fn leaving(self, elapsed: Duration) -> Pose {
         if elapsed.is_zero() {
             return Pose::REST;
@@ -43,6 +44,11 @@ impl Transition {
         match self {
             Self::Entrance => Pose {
                 opacity: 1. - t,
+                ..Pose::REST
+            },
+            Self::Return => Pose {
+                y: 140. * t,
+                opacity: if finished { 0. } else { 1. },
                 ..Pose::REST
             },
             Self::FromLeft | Self::FromRight => Pose {
@@ -74,6 +80,10 @@ impl Transition {
                 y: 140. * left,
                 ..Pose::REST
             },
+            Self::Return => Pose {
+                opacity: 1. - left,
+                ..Pose::REST
+            },
             Self::FromLeft | Self::FromRight => Pose {
                 x: self.direction() * 200. * left,
                 ..Pose::REST
@@ -85,7 +95,7 @@ impl Transition {
         match self {
             Self::FromLeft => -1.,
             Self::FromRight => 1.,
-            Self::Entrance => 0.,
+            Self::Entrance | Self::Return => 0.,
         }
     }
 }
@@ -107,6 +117,21 @@ mod tests {
         let incoming = Transition::Entrance.entering(Duration::ZERO);
         assert_eq!((incoming.x, incoming.y, incoming.opacity), (0., 140., 1.));
         assert_eq!(Transition::Entrance.entering(ENTER), Pose::REST);
+    }
+
+    #[test]
+    fn back_slides_down_then_fades_the_previous_page_in_place() {
+        let back = Transition::Return;
+        assert_eq!(back.leaving(Duration::ZERO), Pose::REST);
+        let middle = back.leaving(EXIT / 2);
+        assert!((middle.y - 15.2).abs() < 0.01);
+        assert_eq!(middle.opacity, 1.);
+        assert_eq!(back.leaving(EXIT).opacity, 0.);
+        assert_eq!(back.entering(Duration::ZERO).opacity, 0.);
+        let arriving = back.entering(ENTER / 10);
+        assert_eq!((arriving.x, arriving.y), (0., 0.));
+        assert!((arriving.opacity - 0.58527).abs() < 0.0001);
+        assert_eq!(back.entering(ENTER), Pose::REST);
     }
 
     #[test]
