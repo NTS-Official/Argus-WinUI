@@ -1776,7 +1776,7 @@ impl Desktop {
     }
 }
 
-/// Drop shadow for modal dialogs; menus, drop-down lists, and toasts omit
+/// Drop shadow for modal dialogs (`--shadow-flyout`); menus, lists, and toasts omit
 /// shadows (see `docs/design/window.md`).
 pub(in crate::frontend) fn flyout_shadow(dark: bool) -> Vec<BoxShadow> {
     vec![
