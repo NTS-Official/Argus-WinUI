@@ -165,6 +165,8 @@ node scripts/issue-ai.mjs backtest --repo Ray-lea/Argus --sample dup:3,other:2 -
 
 ## 同步上游稳定版
 
+在 `NTS-Official/Argus-WinUI` 推送与源码版本一致的三段式标签（如 `v0.9.1`）会触发 WinUI 发布流程，生成 x64 安装包和免安装版。上游签名发布流程在该仓库跳过。
+
 `NTS-Official/Argus-WinUI` 在 `Ray-lea/Argus` 发布正式版后同步。在工作区干净的本地 `main` 分支运行 `node scripts/sync-upstream.mjs`。命令从 GitHub 的最新正式发布读取 `v主版本.次版本.修订号` 标签，只合并该标签指向的提交，保留分支自己的提交历史。已包含该版本时直接退出。
 
 遇到冲突时，用 `git status` 查看文件，解决并暂存后运行 `git merge --continue`，或用 `git merge --abort` 取消本次合并。核对改动并完成相应验证后，单独推送 `main`。上游标签只保存在本地专用引用中，避免触发本仓库的发布工作流。

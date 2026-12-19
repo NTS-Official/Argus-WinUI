@@ -2,7 +2,7 @@ name: Argus WinUI release
 
 on:
   push:
-    tags: ["WinUI-v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
   contents: read
@@ -30,8 +30,8 @@ jobs:
       - name: Verify the release tag
         id: tag
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^winui-((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))\.[1-9][0-9]*$ ]]; then
-            echo "::error::Expected winui-X.Y.Z.N with a positive release number N"
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then
+            echo "::error::Expected vX.Y.Z"
             exit 1
           fi
           version="${BASH_REMATCH[1]}"
@@ -92,11 +92,11 @@ jobs:
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          export ARGUS_BUILD_METADATA="winui.${GITHUB_REF_NAME##*.}"
+          export ARGUS_BUILD_METADATA=""
           node scripts/build.mjs --installer --arch x64
           mkdir staged
-          prefix="Argus-WinUI_${GITHUB_REF_NAME#winui-}_x64"
-          cp "target/release/bundle/nsis/Argus_${VERSION}+${ARGUS_BUILD_METADATA}_x64-setup.exe" "staged/$prefix-setup.exe"
+          prefix="Argus-WinUI_${VERSION}_x64"
+          cp "target/release/bundle/nsis/Argus_${VERSION}_x64-setup.exe" "staged/$prefix-setup.exe"
           cp target/release/argus.exe "staged/$prefix.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -126,7 +126,7 @@ jobs:
             echo "::error::The release tag no longer points to the verified commit"
             exit 1
           fi
-          version="${GITHUB_REF_NAME#winui-}"
+          version="${GITHUB_REF_NAME#v}"
           prefix="Argus-WinUI_${version}_x64"
           cd assets
           sha256sum "$prefix-setup.exe" "$prefix.exe" > SHA256SUMS.txt

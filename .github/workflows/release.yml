@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   verify:
+    if: github.repository != 'NTS-Official/Argus-WinUI'
     name: Verify tag
     runs-on: ubuntu-latest
     timeout-minutes: 5

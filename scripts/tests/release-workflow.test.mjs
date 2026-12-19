@@ -5,13 +5,20 @@ import test from "node:test";
 const workflow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
 const wingetWorkflow = readFileSync(new URL("../../.github/workflows/winget.yml", import.meta.url), "utf8");
 
-test("WinUI downloads use the verified build with its fork suffix and no signing secrets", () => {
+test("WinUI releases use three-part version tags without invoking upstream signing", () => {
   const winui = readFileSync(new URL("../../.github/workflows/winui-release.yml", import.meta.url), "utf8");
   assert.deepEqual(keys(winui), []);
   assert.doesNotMatch(winui, /\$\$\{\{/);
   assert.match(winui, /ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
   assert.match(winui, /VERSION: \$\{\{ needs\.verify\.outputs\.version \}\}/);
-  assert.ok(winui.includes("Argus_${VERSION}+${ARGUS_BUILD_METADATA}_x64-setup.exe"));
+  assert.ok(workflow.includes("if: github.repository != 'NTS-Official/Argus-WinUI'"));
+  assert.ok(winui.includes('tags: ["v[0-9]+.[0-9]+.[0-9]+"]'));
+  const pattern = new RegExp(winui.match(/GITHUB_REF_NAME" =~ (\S+)/)[1]);
+  assert.equal(pattern.exec("v10.20.3")[1], "10.20.3");
+  for (const tag of ["WinUI-v0.9.1", "winui-0.9.1.1", "v0.9.1.1", "v0.9", "v01.2.3", "v1.2.3-beta"]) {
+    assert.equal(pattern.test(tag), false, tag);
+  }
+  assert.ok(winui.includes("Argus_${VERSION}_x64-setup.exe"));
 });
 
 // The update signing secrets, as GitHub expressions name them: `secrets.NAME`
