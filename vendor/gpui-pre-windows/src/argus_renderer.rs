@@ -58,32 +58,6 @@ pub(crate) fn is_device_lost_error(error: &anyhow::Error) -> bool {
 }
 
 impl DirectXRenderer {
-    fn overlay_attached(&self) -> bool {
-        self.direct_composition
-            .as_ref()
-            .is_some_and(|comp| comp.overlay.is_some())
-    }
-
-    pub(crate) fn present_retry_after_vblanks(
-        &self,
-        scene: &Scene,
-        outcome: &Result<PresentOutcome>,
-    ) -> Option<u8> {
-        match outcome {
-            Ok(PresentOutcome::Committed) => None,
-            Ok(PresentOutcome::Busy) => Some(1),
-            Ok(PresentOutcome::Unflipped) | Err(_) => {
-                let new_page =
-                    scene.page_epoch.is_some() && scene.page_epoch != self.presented_page_epoch;
-                let handoff = self.swapchain_bind_pending
-                    || self.restore_root_pending
-                    || self.overlay_attached();
-                // The clock parks hidden windows and wakes them on restore.
-                // A failed submission can outlast a single vblank, as can
-                // occlusion while Windows still reports the window as visible.
-                (new_page || handoff).then_some(8)
-            }
-        }
     pub(crate) fn prepare_popup_atlas(&self) {
         self.atlas.prepare_popup();
     }
