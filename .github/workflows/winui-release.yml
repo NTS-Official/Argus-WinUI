@@ -2,7 +2,7 @@ name: Argus WinUI release
 
 on:
   push:
-    tags: ["winui-*"]
+    tags: ["WinUI-v*"]
 
 permissions:
   contents: read
