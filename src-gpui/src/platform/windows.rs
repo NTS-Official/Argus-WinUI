@@ -1,4 +1,5 @@
 //! Windows integration stays outside the GPUI view model.
+pub(crate) use crate::window_picker::primary_mouse_button_is_down;
 use crate::{
     Options,
     native_runtime::{Host, HostEvent},

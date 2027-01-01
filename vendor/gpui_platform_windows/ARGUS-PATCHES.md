@@ -1,5 +1,7 @@
 # Argus patches
 
+`src/window.rs` queries the D3D11 renderer for the last committed page and its paint. A failed or deferred page presentation requests a retry through the frame clock. `src/events.rs` keeps that request pending until a draw replaces it, including when GPUI defers the callback.
+
 During continuous animation the frame clock queues one validated `WM_GPUI_FRAME_READY` per demanding window. An earlier paint consumes the pending request. A frame that arrives once the window can no longer be presented is not drawn; its request is put back (`FrameDemand::accept_posted`). The first tick, a tick during painting and failed posts use ordinary invalidation. This keeps the vblank cadence when ordinary messages delay `WM_PAINT` (`src/platform.rs`, `src/events.rs`, `src/frame_clock.rs`).
 
 DirectWrite shares a fallback map across faces and weights with identical ordered fallback lists. Each text system drops its lookup table when replacing its system font collection. Existing faces keep their maps (`src/direct_write.rs`, `src/direct_write_fallbacks.rs`).

@@ -1,5 +1,7 @@
 # 探针命令与相关测试
 
+`navigation-motion.json` 通过 [`caption.brandLeft`](test-controls.md#布局检查的字段) 检查返回按钮显示和隐藏时标题栏的布局。
+
 本页列出窗口探针接受的命令，以及检查界面平台路径、生成界面相关素材的测试与工具。
 
 在 4K 图表实验中，可设置 `ARGUS_GPUI_CHART_DECISIONS=1`，对照原生 `mark` 与相邻的图层准入和分配事件。字段见[帧跟踪记录](../performance/frame-trace.md#前景与表面回收)。

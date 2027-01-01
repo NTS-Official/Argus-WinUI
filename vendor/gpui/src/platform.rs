@@ -1,10 +1,12 @@
 mod app_menu;
 mod argus_graphics;
+mod argus_page_paint;
 mod keyboard;
 mod keystroke;
 mod platform_info;
 
 pub use argus_graphics::*;
+pub use argus_page_paint::{PlatformPagePaint, PlatformPagePaintTexture};
 
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 #[expect(missing_docs)]
@@ -1444,6 +1446,25 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
     fn on_button_layout_changed(&self, _callback: Box<dyn FnMut()>) {}
     fn draw(&self, scene: &Scene);
+
+    /// Whether the platform has scheduled another attempt to present the scene.
+    #[doc(hidden)]
+    fn has_pending_presentation(&self) -> bool {
+        false
+    }
+
+    /// Whether the last committed scene contains this routed page body.
+    #[doc(hidden)]
+    fn page_is_presented(&self, _epoch: u64) -> bool {
+        true
+    }
+
+    /// Freeze the marked page of the last scene accepted for presentation.
+    #[doc(hidden)]
+    fn capture_page_paint(&self, _scene: &Scene) -> Option<PlatformPagePaint> {
+        None
+    }
+
     fn supports_composition_overlay(&self) -> bool {
         false
     }
@@ -1923,6 +1944,8 @@ pub enum AtlasKey {
     Image(RenderImageParams),
     #[cfg(target_os = "windows")]
     Coverage(RenderImageParams),
+    #[cfg(target_os = "windows")]
+    PagePaint(u64),
 }
 
 impl AtlasKey {
@@ -1942,6 +1965,8 @@ impl AtlasKey {
             AtlasKey::Image(_) => AtlasTextureKind::Polychrome,
             #[cfg(target_os = "windows")]
             AtlasKey::Coverage(_) => AtlasTextureKind::Coverage,
+            #[cfg(target_os = "windows")]
+            AtlasKey::PagePaint(_) => AtlasTextureKind::Polychrome,
         }
     }
 }

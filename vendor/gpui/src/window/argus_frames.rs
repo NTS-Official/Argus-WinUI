@@ -69,12 +69,13 @@ impl WindowInvalidator {
 impl Window {
     /// Argus patch: whether the window still has something to draw or
     /// present: a dirty view, a next-frame callback (an animation's next
-    /// step), or a drawn frame not yet presented. Timers that will change the
-    /// window later are not counted.
+    /// step), a drawn frame not yet presented, or a pending platform retry.
+    /// Timers that will change the window later are not counted.
     pub fn has_frame_demand(&self) -> bool {
         self.invalidator.is_dirty()
             || !self.next_frame_callbacks.borrow().is_empty()
             || self.needs_present.get()
+            || self.platform_window.has_pending_presentation()
     }
 
     /// Argus patch: schedule `callback` after `vblanks` compositor vblanks when
@@ -190,9 +191,9 @@ impl Window {
         self.next_frame.layout_only = true;
     }
 
-    /// Whether this prepaint is measuring a frame that will not be presented.
+    /// Whether the current prepaint or paint belongs to a frame that will not be presented.
     pub fn is_layout_only(&self) -> bool {
-        self.invalidator.debug_assert_prepaint();
+        self.invalidator.debug_assert_paint_or_prepaint();
         self.next_frame.layout_only
     }
 }

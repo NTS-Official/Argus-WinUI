@@ -1,5 +1,9 @@
 # Argus patches
 
+Renderer unit tests request a DirectComposition device with effect support
+at window creation because the dynamic chart test enables layers later.
+Production builds keep the adapter capability check.
+
 `src/flip_check.rs` compares a small patch of a hardware back buffer before
 presentation and on its return after a complete rotation (#842). The two
 copies share one staging texture, mapped without waiting on a later draw.
@@ -36,7 +40,40 @@ Upstream 0.3.0 moved the renderer out of the platform package into this one, beh
 
 `src/adapter_selection.rs` exposes the first DXGI candidate for background presentation testing. It uses the existing preferred-slot selection and skips the host filter during this lookup. Only the filter on the actual device decides whether to use the result.
 
-`src/adapter_selection.rs` applies the host's driver compatibility filter before Direct3D device creation and when listing selectable hardware. Automatic selection, explicit requests, retries and device recovery skip rejected adapters without changing the request. Software adapters remain eligible. For NVIDIA Smooth Motion (#357), a separate process runs `src/presentation_probe.rs` on the requested LUID, exercises DirectXRenderer on a hidden HWND at two sizes and checks for device loss. Only a successful hardware run qualifies that adapter for the host.
+`src/adapter_selection.rs` applies the host's driver compatibility filter before Direct3D device creation and when listing selectable hardware. Automatic selection, explicit requests, retries and device recovery skip rejected adapters without changing the request. Software adapters remain eligible. For NVIDIA Smooth Motion (#357), a separate process runs `src/presentation_probe.rs` on the requested LUID, exercises `D3D11Renderer` on a hidden HWND at two sizes and checks for device loss. Only a successful hardware run qualifies that adapter for the host. The hidden probe counts both `Committed` and `Unflipped` submissions because DXGI can decline a flip for a hidden window.
+
+The page transition captures only the marked paint of the last scene whose
+presentation was committed to the compositor. A successful swap-chain flip and
+a committed DirectComposition visual report `PresentOutcome::Committed`; a
+non-error `Present1` status that does not flip reports `Unflipped` and leaves
+captures unavailable. `src/page_paint.rs` draws the selected primitives,
+including chart sprites, into a Direct3D target. On opaque windows it keeps the
+solid backdrop under RGB subpixel text. `src/page_paint_atlas.rs` registers
+the render target directly with `DirectXAtlasTextures::publish_page` in
+`src/directx_atlas.rs`. Both allocated and reused textures are counted at
+their actual dimensions and pixel depth when published to the atlas.
+A dedicated tile reserves the entire texture and
+samples only the page viewport, saving a second texture and a GPU copy.
+The last capture or cached scene releases it. The static premultiplied sprite
+fades the combined page and stays off the moving chart path. Exit frames are
+presented in full to keep the page's pose consistent across the swap chain.
+Captures become unavailable after device changes, resizes, skipped, deferred
+and unflipped presents.
+Row actions use the live body epoch from the most recent committed frame.
+A busy or unflipped present leaves that epoch unchanged. Renderer recovery
+and resize invalidate it until the next successful submission.
+An unflipped frame or a failed submission on a healthy device requests
+another presentation of the latest scene while a page awaits its first
+commit or a handoff from an overlay, chart tree or previous device is pending.
+The frame clock pauses hidden windows and requests the next vblank on restore.
+While visible, retries are spaced eight vblanks apart unless another frame
+is requested sooner. GPUI can query this demand until a draw consumes it.
+Input is never queued for the retry.
+
+After the compositor accepts a frame, the renderer submits releases of the
+previous visual's surfaces separately. A failed release stays pending for
+the next commit and preserves the page acknowledgment on a healthy device.
+Device loss still requests recovery.
 
 When stationary foreground ink lies apart from a moving chart band, the
 compositor copies that disjoint rectangle from the completed frame into the

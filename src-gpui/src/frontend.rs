@@ -34,6 +34,8 @@ mod model;
 mod monitor_editor;
 mod monitors;
 mod motion;
+mod nav_indicator;
+mod page_motion;
 mod pages;
 mod picks;
 mod plain;
@@ -146,6 +148,7 @@ pub(in crate::frontend) enum FrontendAction {
     /// Opens a page already in place, without the slide and the navigation
     /// mark's glide: the window is only just appearing.
     PageInPlace(Page),
+    Back,
     View(ProcessView),
     /// What the distribution view measures, or that it shows both.
     TreemapMode(TreemapMode),
@@ -735,9 +738,9 @@ impl Desktop {
                 page,
                 page_epoch: 0,
                 page_direction: 0.,
-                page_switched: Instant::now(),
-                page_enter_pending: false,
-                page_unseen: Rc::new(Cell::new(false)),
+                back_stack: Default::default(),
+                page_motion: None,
+                page_viewport: Default::default(),
                 entrance_queued: false,
                 render_count: Default::default(),
                 regions: regions::Regions::default(),
@@ -745,6 +748,7 @@ impl Desktop {
                 side_width: side_nav.width(),
                 side_nav,
                 mark: Default::default(),
+                indicator: Default::default(),
                 navigation_regions: Rc::new(RefCell::new([Bounds::default(); PAGES.len() + 1])),
                 toolbar_regions: Rc::new(RefCell::new([Bounds::default(); 3])),
                 bar_regions: Rc::new(RefCell::new([Bounds::default(); 3])),
@@ -804,6 +808,19 @@ impl Desktop {
                 }
             }),
         );
+        this.subscriptions.push(cx.observe_window_visibility(
+            window,
+            |this, visibility, window, cx| {
+                // Window capture still presents a covered test window.
+                if !visibility.is_visible() && !this.page_window_shown() {
+                    this.cancel_page_motion(window, cx);
+                }
+            },
+        ));
+        this.subscriptions
+            .push(cx.observe_window_display(window, |this, window, cx| {
+                this.cancel_page_motion(window, cx);
+            }));
         // Marked text and cursor changes notify without an event.
         this.subscriptions
             .push(cx.observe_in(&search, window, |this, _, window, cx| {
@@ -1194,7 +1211,8 @@ struct DesktopRoot {
 }
 
 impl Render for DesktopRoot {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = self.desktop.read(cx).nav.page_viewport.clone();
         div()
             .relative()
             .size_full()
@@ -1203,8 +1221,16 @@ impl Render for DesktopRoot {
                     .clone()
                     .cached(StyleRefinement::default().size_full()),
             )
-            .child(self.charts.clone())
-            .child(self.hundred.clone())
+            .child(page_motion::PageLayer::new(
+                self.charts.clone(),
+                viewport.clone(),
+                page_motion::Layer::Overlay,
+            ))
+            .child(page_motion::PageLayer::new(
+                self.hundred.clone(),
+                viewport,
+                page_motion::Layer::LastOverlay,
+            ))
             .child(self.scrim.clone())
     }
 }

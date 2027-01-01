@@ -31,6 +31,7 @@ pub mod monitor_drop;
 pub mod monitor_groups;
 pub mod monitor_projection;
 pub mod monitor_seams;
+pub mod motion;
 pub mod name_marks;
 pub mod page;
 pub mod plugins;

@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "Lendo processos…",
   "nav": {
+    "back": "Voltar",
     "expand": "Expandir navegação",
     "collapse": "Recolher navegação",
     "resize": "Redimensionar a barra de navegação"

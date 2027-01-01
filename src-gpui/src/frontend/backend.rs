@@ -494,8 +494,7 @@ impl Desktop {
         if self.overlay.modal.is_some() {
             window.refresh();
         }
-        if self.nav.page == Page::History && (self.nav.page_enter_pending || self.page_entering(cx))
-        {
+        if self.nav.page == Page::History && self.page_entering(cx) {
             // As the page's own answers (`history_redraw`): drawn once its
             // slide is over, which drawing the whole page would hold still.
             self.after_entrance(cx);
@@ -955,6 +954,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_page_motion(window, cx);
         let (since, released) = *self.hidden_since.get_or_insert((Instant::now(), false));
         let minutes = self.release_hidden_minutes();
         if released || minutes == 0 || since.elapsed() < Duration::from_secs(minutes * 60) {
@@ -1317,6 +1317,7 @@ impl Desktop {
             action,
             FrontendAction::Page(_)
                 | FrontendAction::PageInPlace(_)
+                | FrontendAction::Back
                 | FrontendAction::Select(_)
                 | FrontendAction::Pick(_)
                 | FrontendAction::Details(_)
@@ -1335,10 +1336,27 @@ impl Desktop {
                 self.set_sort(tables::Sort { key, descending });
                 self.rebuild_rows(false, cx);
             }
-            FrontendAction::Page(page) | FrontendAction::PageInPlace(page) => {
+            FrontendAction::Page(_) | FrontendAction::PageInPlace(_) | FrontendAction::Back => {
+                use argus_view_logic::motion::page::Transition;
+                let (page, side_motion) = if let FrontendAction::Page(page)
+                | FrontendAction::PageInPlace(page) = action
+                {
+                    self.nav.back_stack.visit(self.nav.page, page);
+                    (page, Transition::Entrance)
+                } else if let Some(page) = self.nav.back_stack.go_back() {
+                    (page, Transition::Return)
+                } else {
+                    return;
+                };
                 self.process.details_hold = None;
                 self.process.treemap_hovered.take();
                 if self.nav.page != page {
+                    if slides {
+                        self.start_page_motion(page, side_motion, window, cx);
+                    } else {
+                        self.finish_page_motion();
+                        self.nav.indicator.get_mut().reset();
+                    }
                     if self.nav.page == Page::Startup {
                         self.table_chrome.startup_order.reset();
                         self.table_chrome.held_order = false;
@@ -1365,12 +1383,6 @@ impl Desktop {
                     } else {
                         0.
                     };
-                    self.nav.page_switched = Instant::now();
-                    self.nav.page_enter_pending = slides;
-                    if !slides {
-                        // A new transition adopts its first place.
-                        self.nav.mark.get_mut().epoch += 1;
-                    }
                     self.overlay.drop_select();
                     // The page left keeps its text shaped for when it comes
                     // back: Settings shaped for tens of milliseconds on each
@@ -1605,6 +1617,11 @@ impl Desktop {
                 self.prefs.set("cpuPage", page);
             }
             FrontendAction::Invoke(cmd) => match cmd {
+                UiCommand::ControlService { .. }
+                    if self.nav.page != Page::Services || !self.page_is_presented(window) =>
+                {
+                    return;
+                }
                 UiCommand::SetDesktopMonitor(patch) => self.change_monitor(
                     crate::frontend::monitors::MonitorPatch::Desktop(*patch),
                     window,
@@ -1733,7 +1750,7 @@ impl Desktop {
         }
         if self.nav.page == Page::History
             && self.overlay.modal.is_none()
-            && self.overlay.popup.is_none()
+            && self.page_is_presented(window)
             && self.history_key(key, m.shift, window, cx)
         {
             cx.stop_propagation();
@@ -1747,7 +1764,10 @@ impl Desktop {
             .is_focused(window);
         let section_searching = self.section_searching(window, cx);
         let history_searching = self.history_searching(window, cx);
-        let typing = searching || section_searching || self.other_input_focused(window, cx);
+        let typing = searching
+            || section_searching
+            || history_searching
+            || self.other_input_focused(window, cx);
         if key == "escape" {
             if self.process.picking_window {
                 self.cancel_window_pick(cx);
@@ -1784,6 +1804,9 @@ impl Desktop {
             } else if self.process.selected.contains_key(&self.nav.page)
                 || (self.nav.page == Page::Processes && self.picking())
             {
+                if !self.page_is_presented(window) {
+                    return;
+                }
                 self.process.selected.remove(&self.nav.page);
                 if self.nav.page == Page::Processes {
                     self.end_picks(None);
@@ -1834,12 +1857,17 @@ impl Desktop {
                 return;
             }
         }
+        if key == "/" && !typing && !m.control && !m.alt && !m.platform {
+            self.focus_page_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if section_searching {
             return;
         }
         if searching {
             // ↓ leaves the search box for the list, selecting the first row if none is.
-            if key == "down" && !self.process.rows.is_empty() {
+            if key == "down" && self.page_is_presented(window) && !self.process.rows.is_empty() {
                 if !self
                     .process
                     .selected
@@ -1857,12 +1885,17 @@ impl Desktop {
         if typing {
             return;
         }
-        let list_page = self.nav.page.is_list();
-        let selected = self
-            .process
-            .selected
-            .get(&self.nav.page)
-            .and_then(|key| self.process.rows.iter().position(|r| &r.key == key));
+        // Input dispatch can paint the next page before the compositor has
+        // accepted it. Only row-dependent shortcuts require a presented page.
+        let list_page = self.nav.page.is_list() && self.page_is_presented(window);
+        let selected = if list_page {
+            self.process
+                .selected
+                .get(&self.nav.page)
+                .and_then(|key| self.process.rows.iter().position(|r| &r.key == key))
+        } else {
+            None
+        };
         if list_page && matches!(key, "up" | "down" | "home" | "end" | "pageup" | "pagedown") {
             // A page is the rows that fit, less one.
             let page = || {
@@ -1978,7 +2011,8 @@ impl Desktop {
         // Ctrl+A picks every row the process list shows, unless text is
         // selected, as Ctrl+C below leaves that to the window. The
         // distribution view picks a row at a time.
-        if self.nav.page == Page::Processes
+        if list_page
+            && self.nav.page == Page::Processes
             && self.process.view.picks_together()
             && key == "a"
             && m.control
@@ -1995,7 +2029,7 @@ impl Desktop {
         // details, unless text is selected: the window copies that instead.
         // A process's details are the details pane's, another list's the
         // columns it shows (`list_copy`).
-        if self.nav.page.is_list()
+        if list_page
             && key == "c"
             && m.control
             && !m.alt
@@ -2030,7 +2064,8 @@ impl Desktop {
             }
             return;
         }
-        if self.nav.page == Page::Processes
+        if list_page
+            && self.nav.page == Page::Processes
             && (key == "delete" || (m.alt && !m.shift && key == "e"))
         {
             self.open_selected_action("end", window, cx);
@@ -2041,16 +2076,11 @@ impl Desktop {
             }
             return;
         }
-        if key == "/" && !m.control && !m.alt && !m.platform {
-            self.focus_page_search(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         // A letter or digit on the services list selects the next service
         // whose name begins with it, a Chinese name by its pinyin, as the
         // Services console does (issue #250).
-        if self.nav.page == Page::Services
-            && !typing
+        if list_page
+            && self.nav.page == Page::Services
             && !m.control
             && !m.alt
             && !m.platform
@@ -2069,11 +2099,6 @@ impl Desktop {
                         .flatten()
                 })
                 .collect::<Vec<_>>();
-            let selected = self
-                .process
-                .selected
-                .get(&self.nav.page)
-                .and_then(|key| self.process.rows.iter().position(|r| &r.key == key));
             if let Some(index) =
                 argus_view_logic::type_ahead::next_match(&initials, selected, typed)
             {
@@ -2131,9 +2156,11 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        input.update(cx, |state, cx| state.focus(window, cx));
-        window.defer(cx, |window, cx| {
-            window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+        input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            // Selecting the state itself works while the destination page is
+            // not yet in the rendered dispatch tree.
+            state.select_all(window, cx);
         });
     }
 
@@ -2194,7 +2221,18 @@ impl Desktop {
     /// process page when the active page does not draw one) and selects its text.
     fn focus_page_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use argus_view_logic::page::SearchTarget;
-        match self.nav.page.search_target(self.history_has_search()) {
+        let target = self.nav.page.search_target(self.history_has_search());
+        if self.page_leaving()
+            && matches!(
+                target,
+                SearchTarget::SectionRail | SearchTarget::HistoryTable
+            )
+        {
+            // The destination search input is drawn only after the exit ends.
+            self.finish_page_motion();
+            window.refresh();
+        }
+        match target {
             SearchTarget::TitleBar => {
                 // The page itself may own the keyboard, outside the table's
                 // focus path. End its hold when handing off to search.

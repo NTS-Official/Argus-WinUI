@@ -141,7 +141,8 @@ fn drag_threshold() -> (i32, i32) {
     }
 }
 
-fn primary_button_down() -> bool {
+/// Whether the physical button mapped to logical Left is currently down.
+pub(crate) fn primary_mouse_button_is_down() -> bool {
     let vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
         VK_RBUTTON.0 as i32
     } else {
@@ -235,7 +236,7 @@ unsafe extern "system" fn procedure(
             if picker.session.borrow().is_some() {
                 return LRESULT(0);
             }
-            if !primary_button_down() {
+            if !primary_mouse_button_is_down() {
                 picker
                     .host
                     .emit(HostEvent::WindowPicked(WindowPickOutcome::Clicked));

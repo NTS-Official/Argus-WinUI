@@ -125,6 +125,8 @@ mod flip_check;
 use flip_check::FlipCheck;
 #[path = "argus_renderer.rs"]
 mod argus_renderer;
+#[path = "page_paint.rs"]
+mod page_paint;
 #[path = "resize_timing.rs"]
 mod resize_timing;
 #[path = "subpixel_backdrop.rs"]
@@ -152,6 +154,8 @@ pub struct D3D11Renderer {
     overlay_clock: Option<(OverlayFade, OverlayFade)>,
     font_rendering_params: FontRenderingParams,
     invalidate_devices: Arc<AtomicBool>,
+    presented_page: Option<(u64, [u32; 2])>,
+    presented_page_epoch: Option<u64>,
     /// Atlas tiles uploaded since the last frame was rendered.
     fresh: scene_cache::FreshTiles,
     /// The primitives of the last local repaint and their batches, kept for
@@ -179,8 +183,7 @@ pub struct D3D11Renderer {
     /// Whether the composed swap chain still awaits DirectComposition binding
     /// on its first successful present (`finish_device_change`).
     swapchain_bind_pending: bool,
-    /// Whether the compositor root must be restored to the swap visual after a
-    /// deferred `PresentOutcome::Busy` frame.
+    /// Whether the compositor root still needs a successfully presented swap visual.
     restore_root_pending: bool,
     /// Set when composition takeover fails on a healthy device and the window
     /// needs a recovery pass to switch onto an HWND swap chain.
@@ -458,6 +461,8 @@ impl D3D11Renderer {
             overlay_clock: None,
             font_rendering_params,
             invalidate_devices,
+            presented_page: None,
+            presented_page_epoch: None,
             fresh: Default::default(),
             local: Scene::default(),
             local_batches: Vec::new(),
@@ -544,6 +549,8 @@ impl D3D11Renderer {
             return Ok(());
         }
         let timing = resize_timing::Resize::begin(width, height);
+        self.presented_page = None;
+        self.presented_page_epoch = None;
         self.atlas.finish_page_updates(false);
         if let Some(comp) = &mut self.direct_composition {
             comp.charts.resize_surfaces(width, height);
@@ -1014,7 +1021,9 @@ impl DirectComposition {
             return Ok(None);
         }
         let create = || -> Result<Self> {
-            let comp_device = if charts.enabled() {
+            // The dynamic chart test enables effects after creating the window,
+            // even on adapters where chart layers default to disabled.
+            let comp_device = if charts.enabled() || cfg!(test) {
                 unsafe { DCompositionCreateDevice3(dxgi) }.or_else(|error| {
                     if swap_chain.is_none() {
                         return Err(error.into());

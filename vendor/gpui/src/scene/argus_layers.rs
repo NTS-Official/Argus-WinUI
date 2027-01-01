@@ -48,6 +48,7 @@ impl Scene {
             .remove(&index)
             .or_else(|| match &self.paint_operations[index] {
                 PaintOperation::Primitive(p) => Some(p.clone()),
+                PaintOperation::PagePaintSprite(sprite, _) => Some((*sprite).into()),
                 _ => None,
             })
     }

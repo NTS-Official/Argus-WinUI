@@ -1,6 +1,7 @@
 {
   "loadingProcesses": "Lettura processi…",
   "nav": {
+    "back": "Indietro",
     "expand": "Espandi navigazione",
     "collapse": "Comprimi navigazione",
     "resize": "Ridimensiona la navigazione"

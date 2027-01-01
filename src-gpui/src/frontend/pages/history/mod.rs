@@ -529,7 +529,7 @@ impl Desktop {
         // slide ends, and glide on from there. Drawn for the present, they
         // then jumped by all the window had moved during the slide.
         let data = self.history_clock();
-        let slide = self.entrance_left(cx);
+        let slide = self.page_motion_remaining(cx);
         let precise = flowing
             .then(|| precise_now_ms() + slide.as_secs_f64() * 1000. - self.history_lag() as f64);
         let clock = precise.map_or(data, |end| end.floor() as i64);
@@ -689,7 +689,7 @@ impl Desktop {
         // frame of the slide draws the window, and moving the textures would
         // draw the card again in each. They were drawn for the slide's end
         // (`history_chart_region`).
-        if self.nav.page_enter_pending || self.page_entering(cx) {
+        if self.page_entering(cx) {
             return;
         }
         if self.perf.history.gliding.is_none() {
@@ -733,10 +733,9 @@ impl Desktop {
         }
     }
 
-    /// The page's slide starts again after its first frame (`hold_entrance`)
-    /// and so ends later than the card was drawn for: it is drawn again in
-    /// the frame that follows, for the new end.
-    pub(in crate::frontend) fn history_entrance_restarted(
+    /// The slide clock starts when the first painted frame can be presented.
+    /// Realign the chart's end time after that frame.
+    pub(in crate::frontend) fn history_entrance_started(
         &self,
         window: &Window,
         cx: &Context<Self>,
@@ -809,7 +808,6 @@ impl Desktop {
         use regions::RegionKind;
         if self.nav.page != Page::History
             || self.perf.history.source != Source::System
-            || self.nav.page_enter_pending
             || self.page_entering(cx)
             || self.overlay.modal.is_some()
             || self.overlay.popup.is_some()
@@ -1970,7 +1968,7 @@ impl Desktop {
         if self.nav.page != Page::History {
             return;
         }
-        if self.nav.page_enter_pending || self.page_entering(cx) {
+        if self.page_entering(cx) {
             self.after_entrance(cx);
             return;
         }

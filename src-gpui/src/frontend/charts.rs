@@ -2122,6 +2122,12 @@ impl Desktop {
         } else {
             gpui_kit::gpui::smooth_scroll::WheelCurve::Immediate
         });
+        if !motion {
+            self.finish_page_motion();
+            if self.nav.page == Page::Network {
+                self.install_kept_connections(cx);
+            }
+        }
         // Native window transitions have their own choice, independent of the UI.
         crate::window_motion::set_enabled(
             self.host
@@ -2161,6 +2167,7 @@ impl Desktop {
         // The history page's curves glide on a tick of their own.
         self.schedule_history_glide(window, cx);
         let active = matches!(self.nav.page, Page::Processes | Page::Performance)
+            && !self.page_leaving()
             && self.overlay.modal.is_none()
             && (self.options.fixture.is_none() || self.fixture_samples)
             && self.host.get_window("main").is_some_and(|w| {

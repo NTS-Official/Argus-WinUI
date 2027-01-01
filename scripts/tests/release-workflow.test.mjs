@@ -11,6 +11,22 @@ const signingWorkflow = workflows.get("signing.yml");
 const UPDATE_SECRETS = ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD", "ARGUS_PQ_SIGNING_KEY"];
 const EVSIGN_SECRETS = ["EVSIGN_KEY", "EVSIGN_PASSWORD"];
 
+test("WinUI releases use three-part version tags without invoking upstream signing", () => {
+  const winui = readFileSync(new URL("../../.github/workflows/winui-release.yml", import.meta.url), "utf8");
+  assert.deepEqual(keys(winui), []);
+  assert.doesNotMatch(winui, /\$\$\{\{/);
+  assert.match(winui, /ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
+  assert.match(winui, /VERSION: \$\{\{ needs\.verify\.outputs\.version \}\}/);
+  assert.ok(workflow.includes("if: github.repository != 'NTS-Official/Argus-WinUI'"));
+  assert.ok(winui.includes('tags: ["v[0-9]+.[0-9]+.[0-9]+"]'));
+  const pattern = new RegExp(winui.match(/GITHUB_REF_NAME" =~ (\S+)/)[1]);
+  assert.equal(pattern.exec("v10.20.3")[1], "10.20.3");
+  for (const tag of ["WinUI-v0.9.1", "winui-0.9.1.1", "v0.9.1.1", "v0.9", "v01.2.3", "v1.2.3-beta"]) {
+    assert.equal(pattern.test(tag), false, tag);
+  }
+  assert.ok(winui.includes("Argus_${VERSION}_x64-setup.exe"));
+});
+
 const secretRefs = (text) =>
   [...text.matchAll(/\bsecrets\s*(?:\.\s*(\w+)|\[\s*['"]([^'"]+)['"]\s*\])/g)].map((match) =>
     (match[1] ?? match[2]).toUpperCase(),

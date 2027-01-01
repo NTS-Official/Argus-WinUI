@@ -252,6 +252,16 @@ impl Desktop {
                 "opacity": fade.pane_opacity(),
                 "subject": fade.subject().map(|subject| subject.id().to_owned()),
             });
+            layout["pagePresented"] = json!(self.page_is_presented(window));
+            layout["settingsSearchSelection"] = self
+                .overlay
+                .inputs
+                .get("settingsSearch")
+                .map(|input| {
+                    let selection = input.read(cx).selected_range();
+                    json!([selection.start, selection.end])
+                })
+                .unwrap_or(Value::Null);
             // The rows picked together with the selected one (`picks`).
             layout["pickedRows"] = json!(
                 self.picked_rows()
@@ -300,6 +310,8 @@ impl Desktop {
                     .and(self.trace.config_transfer.as_ref())
             );
             layout["caption"] = json!({"keepOnTop":self.keeps_on_top(),"keepOnTopIsClient":keep_on_top_is_client,"underCaptionsDrags":under_captions_drags});
+            layout["caption"]["brandLeft"] =
+                json!(f32::from(self.nav.toolbar_regions.borrow()[0].left()));
             let (level, tab_icons) = self.bar_state(window);
             let anchors = self.nav.anchors.borrow();
             let pick_left_of_more = anchors

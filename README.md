@@ -1,3 +1,7 @@
+> [!WARNING]
+>
+> 这是 Argus 的非官方分支，目的是 1 : 1 复刻 WinUI 的界面样式，目前还在龟速更新当中。
+
 <div align="center">
 
 <img src="resources/logo.svg" width="112" height="112" alt="Argus 标志">

@@ -457,6 +457,7 @@ impl Scene {
                 transform,
                 anchor,
                 scale_factor,
+                sampled: visual,
             });
     }
 

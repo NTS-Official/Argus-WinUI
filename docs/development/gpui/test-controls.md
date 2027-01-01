@@ -349,6 +349,8 @@
 | `page` | 当前页面，取值同 `page` 控制 |
 | `pageDirection` | 最近一次切换页面的滑入方向：`1` 为导航中靠后的页面，`-1` 为靠前的页面，`0` 为直接就位 |
 | `keyboardFocus` | 键盘焦点：标题栏搜索框为 `titleSearch`，各页搜索框为 `<页面>Search`，页面本身为 `page`，其他为 `other`，无焦点为 `null` |
+| `settingsSearchSelection` | 设置页分组搜索框的选区，为 `[start, end]`，未注册输入框时为 `null` |
+| `pagePresented` | 当前路由的正文是否已经提交给窗口合成器 |
 | `selectedRow` | 当前页选中行的标题，未选中时为 `null` |
 | `inspector` | 仅模拟快照：`opening` 窗口序号、`rows` 行数、`selectedRow` 选中索引、`columnWidths` 列宽；覆盖时保留，关闭后为 `null` |
 | `pickedRows` | 进程页同时选中的各行标题，按列表顺序；只选中一行或未选中时为空数组 |
@@ -364,6 +366,7 @@
 | `star` | Star 提醒卡片是否显示，以及提醒是否开启 |
 | `pageBar` | 页面栏的紧凑等级、顶部选项卡是否只显示图标、窗口拾取是否进行中、准星按钮是否在**更多操作**左侧、视图按钮的左边缘 `viewsLeft`，以及侧栏的 `sideMarker` |
 | `caption` | **置顶显示**是否开启、置顶按钮是否属于客户区，以及标题栏按钮下方能否拖动窗口 |
+| `caption.brandLeft` | 标题栏应用标识区域左边缘的逻辑横坐标，用于检查返回按钮隐藏后是否释放空间 |
 | `device` | 性能页选中的设备标识 |
 | `performance` | 性能页列出与隐藏的设备、显示名称的设备（`named`）及顺序、CPU 图表的视图与核心网格、内核时间、传感器表格滚动位置与磁盘详情 |
 | `cpuPlot` | CPU 概览曲线区的边界数组，依次为左、上、宽、高；未绘制时为 `null` |

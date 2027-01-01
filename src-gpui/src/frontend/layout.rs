@@ -335,8 +335,8 @@ impl Desktop {
             (NAV_SPACING, [const { None }; PAGES.len()])
         };
         // Short of room (the compact level `ICONS`), the top tabs show only
-        // their icons, as the collapsed side rail does. In between they morph
-        // on the selection mark's timing: their widths ease from the names'
+        // their icons, as the collapsed side rail does. In between they morph:
+        // their widths ease from the names'
         // to the icons' (or back) as the names fade out and the icons in.
         let (morph, fade, morphing) = if top {
             let target = if self.nav.toolbar_fit.borrow().level >= ICONS {
@@ -398,15 +398,13 @@ impl Desktop {
         } else {
             Vec::new()
         };
-        let mut last_mark = self.nav.mark.get();
-        if last_mark.top != top {
+        let last_mark = self.nav.mark.get();
+        let right_to_left = gpui_kit::gpui::is_right_to_left_interface();
+        if last_mark.top != top || last_mark.right_to_left != right_to_left {
             self.nav
                 .navigation_regions
                 .borrow_mut()
                 .fill(Bounds::default());
-            last_mark.top = top;
-            last_mark.epoch += 1;
-            self.nav.mark.set(last_mark);
         }
         let regions = *self.nav.navigation_regions.borrow();
         let owner = cx.entity().downgrade();
@@ -417,58 +415,76 @@ impl Desktop {
             matches!(status.state, UpdatePhase::Ready | UpdatePhase::Available)
         });
         let marker_width = theme::dimension("navigationIndicatorWidth");
-        // Where the selection mark is: across on top, down at the side. The
-        // regions describe the position they were measured in (the entries'
-        // container is a row on top, a column at the side); just after a
-        // switch they still describe the other one, and the mark waits the
-        // frame it takes to measure the new one.
+        let marker_height = theme::dimension("navigationIndicatorHeight");
+        let dpi = window.scale_factor();
+        let mut indicator = self.nav.indicator.borrow_mut();
+        if morphing
+            || last_mark.morphing
+            || last_mark.top != top
+            || last_mark.right_to_left != right_to_left
+            || last_mark.dpi != dpi
+            || last_mark.ui_scale != self.nav.ui_scale
+            || last_mark
+                .regions
+                .iter()
+                .zip(regions)
+                .any(|(before, now)| state::bounds_changed(*before, now, dpi))
+        {
+            indicator.reset();
+        }
+        self.nav.mark.set(widgets::NavMark {
+            top,
+            morphing,
+            right_to_left,
+            dpi,
+            ui_scale: self.nav.ui_scale,
+            regions,
+        });
+        // The measured slots are in scroll content coordinates. During the
+        // top layout's morph we know the new slot within this frame.
         let marker = (regions[0].size.height > px(0.) && regions[selected + 1].size.width > px(0.))
             .then(|| {
-                let mut mark = self.nav.mark.get();
-                if mark.selected == selected
-                    && (mark.size.height != regions[0].size.height
-                        || (top && mark.size.width != regions[0].size.width))
-                {
-                    mark.epoch += 1;
-                }
-                mark.selected = selected;
-                mark.size = regions[0].size;
-                self.nav.mark.set(mark);
-                if morphing {
-                    // The morphing tabs keep one row and their widths are
-                    // known now: the mark follows the chosen one in the same
-                    // frame, not a measured frame behind.
-                    let before = widths[..selected]
-                        .iter()
-                        .fold(px(0.), |left, width| left + *width + px(2.));
-                    let x = before + widths[selected] / 2. - marker_width / 2.;
-                    // Right to left, the row starts at the right.
-                    return if gpui_kit::gpui::is_right_to_left_interface() {
-                        regions[0].size.width - x - marker_width
-                    } else {
-                        x
-                    };
-                }
                 let chosen = regions[selected + 1];
-                let (id, target) = if top {
-                    (
-                        "page-navigation-indicator",
-                        chosen.center().x - regions[0].left() - marker_width / 2.,
+                if top {
+                    let (x, bottom) = if morphing {
+                        let before = widths[..selected]
+                            .iter()
+                            .fold(px(0.), |left, width| left + *width + px(2.));
+                        let center = before + widths[selected] / 2.;
+                        let x = if right_to_left {
+                            regions[0].size.width - center
+                        } else {
+                            center
+                        };
+                        (x, px(32.))
+                    } else {
+                        (
+                            chosen.center().x - regions[0].left(),
+                            chosen.bottom() - regions[0].top(),
+                        )
+                    };
+                    Bounds::new(
+                        point(x - marker_width / 2., bottom - px(2.) - marker_height),
+                        size(marker_width, marker_height),
                     )
                 } else {
-                    (
-                        "page-navigation-pane-indicator",
-                        chosen.center().y - regions[0].top() - px(8.),
+                    Bounds::new(
+                        point(px(0.), chosen.center().y - regions[0].top() - px(8.)),
+                        size(px(3.), px(16.)),
                     )
-                };
-                gpui_kit::base::motion::transition(
-                    format!("{id}-{}", mark.epoch),
-                    target,
-                    theme::transition_slow(cx),
-                    window,
-                    cx,
-                )
+                }
             });
+        let marks = indicator.draw(
+            marker.map(|bounds| (self.nav.page, bounds)),
+            if top {
+                nav_indicator::Axis::Horizontal
+            } else {
+                nav_indicator::Axis::Vertical
+            },
+            p.accent,
+            cx,
+        );
+        drop(indicator);
         let top_tabs = window
             .use_keyed_state("page-navigation-top-scroll", cx, |_, _| {
                 Rc::new(TopTabScroll::default())
@@ -496,12 +512,23 @@ impl Desktop {
                 cx,
             );
         };
+        let settings_icon = self.nav_settings_icon(window, cx);
         let entry = |index: usize, page: Page, glyph: &'static str| {
             let name = &names[index];
             let chosen = index == selected;
             let control = SharedString::from(format!("page-nav-{page}"));
             let title = tr!("shell.pageTitle", page = name.clone(), key = index + 1);
             let has_dot = page == Page::Settings && update_waiting;
+            let settings = page == Page::Settings;
+            let moving_glyph = || {
+                if settings {
+                    settings_icon()
+                } else if top && morphing {
+                    theme::glyph(glyph).into_any_element()
+                } else {
+                    self.moving_icon(&control, glyph, None, None)
+                }
+            };
             let dot =
                 move || has_dot.then(|| div().absolute().size(px(6.)).rounded_full().bg(p.accent));
             gpui_kit::base::Tab::new(("page", index))
@@ -594,7 +621,7 @@ impl Desktop {
                                 div()
                                     .relative()
                                     .flex_shrink_0()
-                                    .child(theme::glyph(glyph))
+                                    .child(moving_glyph())
                                     .children(dot().map(|dot| dot.top(px(-2.)).right(px(-3.)))),
                             ),
                         )
@@ -610,10 +637,10 @@ impl Desktop {
                             div()
                                 .relative()
                                 .flex_shrink_0()
-                                .child(self.moving_icon(&control, glyph, None, None))
+                                .child(moving_glyph())
                                 .children(dot().map(|dot| dot.top(px(-2.)).right(px(-3.)))),
                         )
-                        .child(self.icon_probe(&control))
+                        .when(!settings, |tab| tab.child(self.icon_probe(&control)))
                 })
                 .when(top && !morphing && !icons, |tab| {
                     // Reserve the selected weight so choosing a tab never moves its neighbors.
@@ -651,10 +678,10 @@ impl Desktop {
                                 .relative()
                                 .flex_shrink_0()
                                 // In the entry's colour, which brightens on hover.
-                                .child(self.moving_icon(&control, glyph, None, None))
+                                .child(moving_glyph())
                                 .children(dot().map(|dot| dot.top(px(-2.)).right(px(-3.)))),
                         )
-                        .child(self.icon_probe(&control))
+                        .when(!settings, |tab| tab.child(self.icon_probe(&control)))
                         .when_some(labels[index].clone(), |tab, label| {
                             let name = div()
                                 .flex_shrink_0()
@@ -674,6 +701,7 @@ impl Desktop {
                             }
                         })
                 })
+                .when(settings, |tab| tab.child(self.nav_settings_icon_probe()))
         };
         if top {
             // Up to the last compact level the tabs keep one row and the page
@@ -716,24 +744,7 @@ impl Desktop {
                         .on_prepaint(move |_, window, _| top_tabs.reveal_selected(selected, window))
                 })
                 .on_prepaint(measure_container)
-                .when_some(marker, |tabs, marker_x| {
-                    tabs.child(
-                        div()
-                            .absolute()
-                            // 2 px above the bottom of the chosen tab's row.
-                            .top(
-                                regions[selected + 1].bottom()
-                                    - regions[0].top()
-                                    - px(2.)
-                                    - theme::dimension("navigationIndicatorHeight"),
-                            )
-                            .left_at(marker_x)
-                            .w(marker_width)
-                            .h(theme::dimension("navigationIndicatorHeight"))
-                            .rounded(px(2.))
-                            .bg(p.accent),
-                    )
-                });
+                .children(marks);
             return self.page_bar(tabs.into_any_element(), window, cx);
         }
         let toggle_tip = label(if expanded {
@@ -772,19 +783,16 @@ impl Desktop {
             }
             items = items.child(entry(index, *page, glyph));
         }
-        if let Some(marker_y) = marker {
+        items = items.children(marks);
+        if let Some(marker) = marker.filter(|_| self.options.test) {
             items = items.child(
                 div()
                     .absolute()
-                    .left_0()
-                    .top(marker_y)
-                    .w(px(3.))
-                    .h(px(16.))
-                    .rounded(px(2.))
-                    .bg(p.accent)
-                    .when(self.options.test, |d| {
-                        d.child(anchor_probe("page-nav-marker", self.nav.anchors.clone()))
-                    }),
+                    .left(marker.left())
+                    .top(marker.top())
+                    .w(marker.size.width)
+                    .h(marker.size.height)
+                    .child(anchor_probe("page-nav-marker", self.nav.anchors.clone())),
             );
         }
         div()
@@ -929,7 +937,12 @@ impl Desktop {
             .flex_shrink_0()
             // Spanning the side pane lines the search box up with the page.
             .when(!navigation_at_top, |d| {
-                d.min_w(px(self.visible_side_nav_width(window)) - px(8.))
+                let inset = if self.nav.back_stack.can_go_back() {
+                    48.
+                } else {
+                    8.
+                };
+                d.min_w(px(self.visible_side_nav_width(window)) - px(inset))
             })
             .text_size(theme::font(14.))
             .text_color(p.ink)
@@ -1264,7 +1277,7 @@ impl Desktop {
                     .child(self.details_button(cx))
                     .children(after)
             }
-            Page::Services => row.child(self.service_actions(cx)),
+            Page::Services => row.child(self.service_actions(window, cx)),
             Page::Performance => row.child(self.compact_device_controls(cx)),
             Page::Network => {
                 // Every connection on its own, or gathered under its program.
@@ -1800,7 +1813,7 @@ impl Desktop {
     /// service that the filter or the search hides stays selected, but, as
     /// on the process page (`open_selected_action`), nothing acts on a row
     /// that does not show.
-    fn service_actions(&self, cx: &Context<Self>) -> Div {
+    fn service_actions(&self, window: &mut Window, cx: &Context<Self>) -> Div {
         let selected = self.process.selected.get(&Page::Services).and_then(|name| {
             self.process
                 .rows
@@ -1809,7 +1822,11 @@ impl Desktop {
                 .and_then(|row| row.service_info())
                 .map(|service| &**service)
         });
-        let pending = selected.is_none_or(|s| s.state.ends_with("Pending"));
+        let presented = self.page_is_presented(window);
+        if !presented && selected.is_some() {
+            window.redraw_view_after_page_present(self.nav.page_epoch);
+        }
+        let pending = !presented || selected.is_none_or(|s| s.state.ends_with("Pending"));
         let mut row = div().flex().items_center().gap_2();
         for (id, glyph, action, action_key, title, disabled) in [
             (
@@ -2325,11 +2342,7 @@ impl Render for Desktop {
         self.nav
             .render_count
             .set(self.nav.render_count.get().wrapping_add(1));
-        if std::mem::take(&mut self.nav.page_enter_pending) {
-            // Start the entrance motion on first paint, after page-switch work finishes.
-            self.nav.page_switched = Instant::now();
-            self.hold_entrance(window, cx);
-        }
+        let leaving = self.leaving_page(window, cx);
         let p = self.nav.palette;
         self.sample_side_width(window, cx);
         let navigation_at_top = self.navigation_at_top(window);
@@ -2355,13 +2368,14 @@ impl Render for Desktop {
                 cx,
             )
         });
-        // The page is a region: an animation inside the toolbar or a page
-        // entrance replays it, and its own frames redraw only it.
-        let content = self.region(
-            regions::RegionKind::Page,
-            StyleRefinement::default().size_full(),
-            cx,
-        );
+        let content = leaving.unwrap_or_else(|| {
+            let page = self.region(
+                regions::RegionKind::Page,
+                StyleRefinement::default().size_full(),
+                cx,
+            );
+            self.arriving_page(page, window, cx).into_any_element()
+        });
         let compact_process = self.compact_process_toolbar(window);
         let table_minimum = if compact_process {
             self.minimum_process_table_height()
@@ -2392,12 +2406,7 @@ impl Render for Desktop {
                     .flex_col()
                     .when(compact_process, |pane| pane.overflow_y_scroll())
                     .children(header)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(table_minimum)
-                            .child(self.enter(content, window, cx)),
-                    )
+                    .child(div().flex_1().min_h(table_minimum).child(content))
                     .child(footer),
             );
         let overlays = self.render_overlays(window, cx);

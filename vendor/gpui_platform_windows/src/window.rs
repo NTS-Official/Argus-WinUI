@@ -105,8 +105,7 @@ pub struct WindowsWindowState {
     /// and when a forced render was requested while another draw was in
     /// progress and had to be deferred.
     pub force_render_pending: Cell<bool>,
-    /// Set when `Present1` returned `DXGI_ERROR_WAS_STILL_DRAWING` so the next
-    /// vblank re-presents the scene without blocking the UI thread.
+    /// Re-present the latest scene even when GPUI has no more frames to draw.
     pub present_retry_pending: Cell<bool>,
 
     pub click_state: ClickState,
@@ -1274,23 +1273,41 @@ impl PlatformWindow for WindowsWindow {
         if self.state.chart_display_dirty.replace(false) {
             renderer.chart_display_changed();
         }
-        match renderer.draw(scene, self.state.background_appearance.get()) {
-            Ok(PresentOutcome::Presented) => {}
-            Ok(PresentOutcome::Busy) => {
-                self.state.present_retry_pending.set(true);
+        let outcome = renderer.draw(scene, self.state.background_appearance.get());
+        if let Err(err) = &outcome {
+            log::error!("{err:#}");
+            if renderer.is_device_lost() || is_device_lost_error(err) {
+                self.state
+                    .invalidate_devices
+                    .store(true, std::sync::atomic::Ordering::Release);
                 self.state.frame_demand.request();
-            }
-            Err(err) => {
-                let device_lost = renderer.is_device_lost() || is_device_lost_error(&err);
-                log::error!("{err:#}");
-                if device_lost {
-                    self.state
-                        .invalidate_devices
-                        .store(true, std::sync::atomic::Ordering::Release);
-                    self.state.frame_demand.request();
-                }
+                return;
             }
         }
+        let retry = renderer.present_retry_after_vblanks(scene, &outcome);
+        self.state.present_retry_pending.set(retry.is_some());
+        if let Some(vblanks) = retry {
+            self.state.frame_demand.request_after_vblanks(vblanks);
+        }
+    }
+
+    fn has_pending_presentation(&self) -> bool {
+        self.state.present_retry_pending.get()
+    }
+
+    fn page_is_presented(&self, epoch: u64) -> bool {
+        self.state
+            .renderer
+            .try_borrow()
+            .is_ok_and(|renderer| renderer.page_is_presented(epoch))
+    }
+
+    fn capture_page_paint(&self, scene: &Scene) -> Option<PlatformPagePaint> {
+        self.state
+            .renderer
+            .try_borrow_mut()
+            .ok()?
+            .capture_page_paint(scene)
     }
 
     #[cfg(feature = "test-support")]

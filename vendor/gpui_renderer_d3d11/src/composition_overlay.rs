@@ -173,13 +173,13 @@ impl CompositionOverlay {
 
 fn commit_overlay_handoff<T>(
     overlay: &mut Option<T>,
-    mut commit: impl FnMut() -> windows::core::Result<()>,
+    releases: &mut chart_composition::SurfaceReleases,
+    commit: impl FnOnce() -> windows::core::Result<()>,
 ) -> windows::core::Result<()> {
     commit()?;
     *overlay = None;
-    // Flat frames may only flip the swap chain. Submit the releases now that
-    // the handoff succeeded and the old visuals no longer own the surfaces.
-    commit()
+    releases.visuals = true;
+    Ok(())
 }
 
 impl D3D11Renderer {
@@ -231,8 +231,6 @@ impl D3D11Renderer {
         if attaching {
             self.restore_root_pending = false;
             comp.charts.deactivate();
-            comp.charts
-                .commit_surface_releases(&comp.comp_device, false)?;
         }
         Ok(())
     }
@@ -320,8 +318,9 @@ impl D3D11Renderer {
         background: WindowBackgroundAppearance,
     ) -> Result<PresentOutcome> {
         self.render(scene, background, false, None)?;
-        if self.present(false)? == PresentOutcome::Busy {
-            return Ok(PresentOutcome::Busy);
+        let outcome = self.present(false)?;
+        if outcome != PresentOutcome::Committed {
+            return Ok(outcome);
         }
         // The swap chain last showed the window before the overlay did.
         self.wait_for_presented_frame();
@@ -331,7 +330,7 @@ impl D3D11Renderer {
             .context("missing compositor")?;
         unsafe {
             comp.comp_target.SetRoot(comp.swap_visual.as_ref())?;
-            commit_overlay_handoff(&mut comp.overlay, || {
+            commit_overlay_handoff(&mut comp.overlay, &mut comp.charts.releases, || {
                 crate::ui_activity::commit(|| comp.comp_device.Commit())
             })?;
         }
@@ -341,13 +340,13 @@ impl D3D11Renderer {
         if chart_composition::diagnostics() {
             println!("{{\"event\":\"gpu-composition-overlay\",\"active\":false}}");
         }
-        Ok(PresentOutcome::Presented)
+        Ok(PresentOutcome::Committed)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{commit_overlay_handoff, presentation_fade};
+    use super::{chart_composition::SurfaceReleases, commit_overlay_handoff, presentation_fade};
     use gpui::OverlayFade;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -357,19 +356,34 @@ mod tests {
         let surface = Rc::new(());
         let reference = Rc::downgrade(&surface);
         let mut overlay = Some(surface);
-        let rejected = commit_overlay_handoff(&mut overlay, || {
+        let mut releases = SurfaceReleases::default();
+        let rejected = commit_overlay_handoff(&mut overlay, &mut releases, || {
             Err(windows::Win32::Foundation::E_FAIL.into())
         });
         assert!(rejected.is_err());
         assert!(overlay.is_some());
+        releases.commit(|| panic!("root still attached")).unwrap();
 
         let mut held_at_commit = Vec::new();
-        commit_overlay_handoff(&mut overlay, || {
+        commit_overlay_handoff(&mut overlay, &mut releases, || {
             held_at_commit.push(reference.strong_count());
             Ok(())
         })
         .unwrap();
-        assert_eq!(held_at_commit, [1, 0]);
+        let failed = releases.commit(|| {
+            held_at_commit.push(reference.strong_count());
+            Err(windows::Win32::Foundation::E_FAIL.into())
+        });
+        assert!(failed.is_err());
+        assert!(overlay.is_none());
+        releases
+            .commit(|| {
+                held_at_commit.push(reference.strong_count());
+                Ok(())
+            })
+            .unwrap();
+        releases.commit(|| panic!("already released")).unwrap();
+        assert_eq!(held_at_commit, [1, 0, 0]);
     }
 
     #[test]

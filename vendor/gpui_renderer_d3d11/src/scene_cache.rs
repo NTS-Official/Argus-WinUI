@@ -2588,6 +2588,66 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn a_failed_release_keeps_the_committed_page_unless_the_device_was_lost() -> Result<()> {
+        let devices = DirectXDevices::create_for_request(WindowsGraphicsRequest::Software)?;
+        let mut window = hidden_renderer(&devices, 80, 64)?;
+        let renderer = &mut window.renderer;
+        let mut scene = Scene::default();
+        scene.page_epoch = Some(1);
+        let failed = |code| Err(anyhow::Error::new(windows::core::Error::from(code)));
+        let committed = renderer.committed_frame(failed(windows::Win32::Foundation::E_FAIL));
+        renderer.record_page_paint(&scene, &committed);
+        assert_eq!(renderer.presented_page_epoch, Some(1));
+        assert_eq!(
+            renderer.present_retry_after_vblanks(&scene, &committed),
+            None
+        );
+
+        scene.page_epoch = Some(2);
+        let lost = renderer.committed_frame(failed(DXGI_ERROR_DEVICE_REMOVED));
+        renderer.record_page_paint(&scene, &lost);
+        assert!(is_device_lost_error(&lost.unwrap_err()));
+        assert_eq!(renderer.presented_page_epoch, Some(1));
+        Ok(())
+    }
+
+    #[::core::prelude::v1::test]
+    fn page_retries_until_the_current_body_is_committed() -> Result<()> {
+        use PresentOutcome::{Busy, Committed, Unflipped};
+
+        let devices = DirectXDevices::create_for_request(WindowsGraphicsRequest::Software)?;
+        let mut window = hidden_renderer(&devices, 80, 64)?;
+        let renderer = &mut window.renderer;
+        let mut scene = Scene::default();
+        let mut present = |epoch, outcome| {
+            scene.clear();
+            scene.page_epoch = epoch;
+            renderer.record_page_paint(&scene, &outcome);
+            let retry = renderer.present_retry_after_vblanks(&scene, &outcome);
+            (renderer.presented_page_epoch, retry)
+        };
+
+        let failed = || Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL).into());
+        let (shown, retry) = present(Some(0), Ok(Unflipped));
+        assert_eq!(shown, None);
+        assert!(retry.is_some_and(|vblanks| vblanks > 1));
+        assert_eq!(present(Some(0), failed()), (None, retry));
+        assert_eq!(present(Some(0), Ok(Committed)), (Some(0), None));
+        assert_eq!(present(Some(1), failed()), (Some(0), retry));
+        assert_eq!(present(Some(1), Ok(Unflipped)), (Some(0), retry));
+        assert_eq!(present(Some(1), Ok(Busy)), (Some(0), Some(1)));
+        assert_eq!(present(Some(1), failed()), (Some(0), retry));
+        // A second navigation replaces the pending scene before it flips.
+        assert_eq!(present(Some(2), Ok(Unflipped)), (Some(0), retry));
+        assert_eq!(present(Some(2), Ok(Committed)), (Some(2), None));
+        assert_eq!(present(Some(2), Ok(Unflipped)), (Some(2), None));
+        assert_eq!(present(Some(2), failed()), (Some(2), None));
+        assert_eq!(present(None, Ok(Unflipped)), (Some(2), None));
+        assert_eq!(present(None, failed()), (Some(2), None));
+        Ok(())
+    }
+
+    #[::core::prelude::v1::test]
     fn depth_and_painter_passes_agree_across_path_batches() -> Result<()> {
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
         struct Com;
@@ -3065,7 +3125,7 @@ mod tests {
                     for _ in 0..4 {
                         assert_eq!(
                             renderer.draw(&scene, appearance)?,
-                            PresentOutcome::Presented
+                            PresentOutcome::Committed
                         );
                         assert!(renderer.composed_present());
                         assert!(renderer.read_render_target()? == expected);
@@ -4238,7 +4298,7 @@ mod tests {
         resources.frames.deferred(true);
         resources.frames.deferred(true);
         assert!(resources.frames.catch_up(true));
-        assert_eq!(renderer.present(true)?, PresentOutcome::Presented);
+        assert_eq!(renderer.present(true)?, PresentOutcome::Committed);
         let resources = renderer.resources.as_mut().unwrap();
         assert!(!resources.frames.catch_up(true));
         assert_eq!(resources.frames.unpresented.pixels(96, 64), 0);

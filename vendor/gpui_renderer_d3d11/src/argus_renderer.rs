@@ -70,21 +70,27 @@ pub(super) fn use_full_depth(scene: &Scene, width: u32, height: u32) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresentOutcome {
-    Presented,
+    /// The compositor accepted the exact scene, by a flip or a committed visual.
+    Committed,
+    /// Presentation succeeded but the swap chain did not flip, so the scene may
+    /// not have reached the screen.
+    Unflipped,
     Busy,
 }
 
 pub fn is_device_lost_error(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        cause.downcast_ref::<windows::core::Error>().is_some_and(|err| {
-            matches!(
-                err.code(),
-                DXGI_ERROR_DEVICE_REMOVED
-                    | DXGI_ERROR_DEVICE_RESET
-                    | DXGI_ERROR_DEVICE_HUNG
-                    | DXGI_ERROR_DRIVER_INTERNAL_ERROR
-            )
-        })
+        cause
+            .downcast_ref::<windows::core::Error>()
+            .is_some_and(|err| {
+                matches!(
+                    err.code(),
+                    DXGI_ERROR_DEVICE_REMOVED
+                        | DXGI_ERROR_DEVICE_RESET
+                        | DXGI_ERROR_DEVICE_HUNG
+                        | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+                )
+            })
     })
 }
 
@@ -99,6 +105,34 @@ impl D3D11Renderer {
                 .direct_composition
                 .as_ref()
                 .is_some_and(|c| c.charts.is_software())
+    }
+
+    fn overlay_attached(&self) -> bool {
+        self.direct_composition
+            .as_ref()
+            .is_some_and(|comp| comp.overlay.is_some())
+    }
+
+    pub fn present_retry_after_vblanks(
+        &self,
+        scene: &Scene,
+        outcome: &Result<PresentOutcome>,
+    ) -> Option<u8> {
+        match outcome {
+            Ok(PresentOutcome::Committed) => None,
+            Ok(PresentOutcome::Busy) => Some(1),
+            Ok(PresentOutcome::Unflipped) | Err(_) => {
+                let new_page =
+                    scene.page_epoch.is_some() && scene.page_epoch != self.presented_page_epoch;
+                let handoff = self.swapchain_bind_pending
+                    || self.restore_root_pending
+                    || self.overlay_attached();
+                // The clock parks hidden windows and wakes them on restore.
+                // A failed submission can outlast a single vblank, as can
+                // occlusion while Windows still reports the window as visible.
+                (new_page || handoff).then_some(8)
+            }
+        }
     }
 
     pub fn is_device_lost(&self) -> bool {
@@ -253,7 +287,7 @@ impl D3D11Renderer {
             match self.present_composed() {
                 Ok(()) => {
                     crate::frame_trace::record(4, 1);
-                    return Ok(PresentOutcome::Presented);
+                    return Ok(PresentOutcome::Committed);
                 }
                 Err(error) if !composed_present_requested() && !is_device_lost_error(&error) => {
                     self.restore_flip_chain()?;
@@ -337,10 +371,11 @@ impl D3D11Renderer {
             return Ok(PresentOutcome::Busy);
         }
         crate::frame_trace::record(4, u64::from(result.is_ok()));
+        let flipped = result == S_OK;
         if let Some(r) = self.resources.as_mut() {
             // Any other status (an occluded window, say) leaves it open
             // whether the buffers turned.
-            if result == S_OK {
+            if flipped {
                 r.frames.flipped();
                 r.frames.presented();
                 if r.flip_check.needs_restore() {
@@ -356,7 +391,13 @@ impl D3D11Renderer {
         result
             .ok()
             .context("Presenting swap chain failed")
-            .map(|()| PresentOutcome::Presented)
+            .map(|()| {
+                if flipped {
+                    PresentOutcome::Committed
+                } else {
+                    PresentOutcome::Unflipped
+                }
+            })
     }
 
     pub fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
@@ -383,6 +424,8 @@ impl D3D11Renderer {
         // Keep `draw()` guarded while tearing down old resources so a mid-recovery
         // failure can never leave `skip_draws == false` with `resources == None`.
         self.skip_draws = true;
+        self.presented_page = None;
+        self.presented_page_epoch = None;
         self.restore_root_pending = false;
         self.recovery_required = false;
         let mut disable_direct_composition = self.disable_direct_composition;
@@ -529,14 +572,9 @@ impl D3D11Renderer {
                     self.swapchain_bind_pending = false;
                     devices = DirectXRendererDevices::new(directx_devices, true)
                         .context("Recreating DirectX devices")?;
-                    resources = DirectXResources::new(
-                        &devices,
-                        self.width,
-                        self.height,
-                        self.hwnd,
-                        true,
-                    )
-                    .context("Creating DirectX resources")?;
+                    resources =
+                        DirectXResources::new(&devices, self.width, self.height, self.hwnd, true)
+                            .context("Creating DirectX resources")?;
                     None
                 }
                 Err(error) => return Err(error),
@@ -623,9 +661,10 @@ impl D3D11Renderer {
             }
             Err(error) => {
                 if !is_device_lost_error(&error)
-                    && self.devices.as_ref().is_some_and(|d| {
-                        unsafe { d.device.GetDeviceRemovedReason() }.is_ok()
-                    })
+                    && self
+                        .devices
+                        .as_ref()
+                        .is_some_and(|d| unsafe { d.device.GetDeviceRemovedReason() }.is_ok())
                 {
                     log::warn!(
                         target: "argus::graphics",
@@ -645,6 +684,38 @@ impl D3D11Renderer {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<PresentOutcome> {
+        let mut outcome = self.submit_scene(scene, background_appearance);
+        if matches!(outcome, Ok(PresentOutcome::Committed))
+            && !self.skip_draws
+            && let Some(comp) = &mut self.direct_composition
+        {
+            let releases = comp
+                .charts
+                .releases
+                .commit(|| unsafe { comp.comp_device.Commit() });
+            outcome = self.committed_frame(releases);
+        }
+        self.record_page_paint(scene, &outcome);
+        outcome
+    }
+
+    // The new root already owns the frame. A separate batch releasing the old
+    // surfaces can wait for the next commit on a healthy device.
+    pub(super) fn committed_frame(&self, releases: Result<()>) -> Result<PresentOutcome> {
+        if let Err(error) = releases {
+            if is_device_lost_error(&error) || self.is_device_lost() {
+                return Err(error);
+            }
+            log::warn!("Submitting released compositor surfaces: {error:#}");
+        }
+        Ok(PresentOutcome::Committed)
+    }
+
+    fn submit_scene(
+        &mut self,
+        scene: &Scene,
+        background_appearance: WindowBackgroundAppearance,
+    ) -> Result<PresentOutcome> {
         crate::frame_trace::record(6, u64::from(scene.animated_order.is_some()));
         let software = self.uses_software_device();
         let has_wide_charts = !software
@@ -658,7 +729,7 @@ impl D3D11Renderer {
         if self.skip_draws {
             // skip drawing this frame, we just recovered from a device lost event
             // and so likely do not have the textures anymore that are required for drawing
-            return Ok(PresentOutcome::Presented);
+            return Ok(PresentOutcome::Committed);
         }
         // Kept until a frame is rendered: chart frames that only move
         // compositor visuals compare with the last rendered frame as well.
@@ -669,7 +740,7 @@ impl D3D11Renderer {
             && self.supports_composition_overlay()
         {
             match self.present_composition_overlay(scene, order, fade) {
-                Ok(()) => return Ok(PresentOutcome::Presented),
+                Ok(()) => return Ok(PresentOutcome::Committed),
                 Err(error) => {
                     log::warn!("Presenting composition overlay: {error:#}");
                     self.direct_composition
@@ -687,11 +758,7 @@ impl D3D11Renderer {
         // A fixed dim can already be visible on the flat window when a
         // replacement device first becomes available for layered drawing.
         self.overlay_clock = scene.overlay_fade.map(|(fade, _)| (fade, fade));
-        if self
-            .direct_composition
-            .as_ref()
-            .is_some_and(|comp| comp.overlay.is_some())
-        {
+        if self.overlay_attached() {
             return self.finish_composition_overlay(scene, background_appearance);
         }
         let uploaded = !self.fresh.is_empty();
@@ -721,7 +788,7 @@ impl D3D11Renderer {
             self.update_chart_tree_cached(scene, background_appearance, &mut frame_stationary)
         };
         match updated {
-            Ok(true) => return Ok(PresentOutcome::Presented),
+            Ok(true) => return Ok(PresentOutcome::Committed),
             Err(error) => {
                 log::warn!("Updating chart visuals: {error:#}");
                 self.direct_composition.as_mut().unwrap().charts.disable();
@@ -759,7 +826,7 @@ impl D3D11Renderer {
                 Ok(true) => {
                     self.restore_root_pending = false;
                     self.note_presented();
-                    return Ok(PresentOutcome::Presented);
+                    return Ok(PresentOutcome::Committed);
                 }
                 Ok(false) => {}
                 Err(error) => {
@@ -806,7 +873,7 @@ impl D3D11Renderer {
             Ok(true) => {
                 self.restore_root_pending = false;
                 self.note_presented();
-                return Ok(PresentOutcome::Presented);
+                return Ok(PresentOutcome::Committed);
             }
             Err(error) => {
                 log::warn!("Creating chart visuals: {error:#}");
@@ -819,7 +886,7 @@ impl D3D11Renderer {
             Ok(true) => {
                 self.restore_root_pending = false;
                 self.note_presented();
-                return Ok(PresentOutcome::Presented);
+                return Ok(PresentOutcome::Committed);
             }
             Err(error) => {
                 log::warn!("Presenting completed chart frame: {error:#}");
@@ -846,8 +913,8 @@ impl D3D11Renderer {
             timing.present(started.elapsed().as_secs_f64() * 1_000_000.);
         }
         let outcome = outcome?;
-        if outcome == PresentOutcome::Busy {
-            return Ok(PresentOutcome::Busy);
+        if outcome != PresentOutcome::Committed {
+            return Ok(outcome);
         }
         // The swap chain is about to be shown again, or from another device:
         // its previous frame may be old.
@@ -878,6 +945,7 @@ impl D3D11Renderer {
                     r.frames.showing_again();
                 }
                 comp.charts.deactivate();
+                comp.charts.releases.visuals = true;
                 if chart_composition::diagnostics() {
                     println!(
                         "{{\"event\":\"gpu-chart-detached\",\"width\":{},\"height\":{},\"drawnWaitUs\":{}}}",
@@ -891,12 +959,8 @@ impl D3D11Renderer {
         }
         if let Some(comp) = &mut self.direct_composition {
             comp.charts.release_unused_surfaces(scene);
-            // Detaching dropped the chart output after its commit: without
-            // another one its surfaces stay allocated while frames only flip.
-            comp.charts
-                .commit_surface_releases(&comp.comp_device, restore_root)?;
         }
-        Ok(PresentOutcome::Presented)
+        Ok(outcome)
     }
 
     /// Encode `scene` into the render target for `background_appearance`,
@@ -927,8 +991,10 @@ impl D3D11Renderer {
         verified_prefix: Option<(scene_cache::Snapshot, RECT)>,
     ) -> Result<()> {
         static CACHE: OnceLock<bool> = OnceLock::new();
-        let cache =
-            *CACHE.get_or_init(|| std::env::var_os("ARGUS_GPUI_DISABLE_SCENE_CACHE").is_none());
+        // A moving page capture changes the viewport as one image. Submit
+        // complete exit frames so dirty-rectangle presentation cannot mix poses.
+        let cache = !scene.has_page_captures()
+            && *CACHE.get_or_init(|| std::env::var_os("ARGUS_GPUI_DISABLE_SCENE_CACHE").is_none());
         // Copy the immutable prefix as exact pixels. Every batch at or after
         // the first mutable draw order still renders with its original blend.
         // A complete interaction paint has not run a bounds-only update yet.
